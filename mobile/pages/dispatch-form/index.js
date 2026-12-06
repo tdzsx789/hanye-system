@@ -79,6 +79,7 @@ function createOrderFeeRow(fee = {}) {
   const amount = Number(fee.amount ?? 0);
   const costValue = fee.cost === undefined || fee.cost === null || fee.cost === "" ? "" : Number(fee.cost);
   return {
+    ...fee,
     clientKey: String(fee.clientKey || fee.client_key || `mobile-fee-${Date.now()}-${orderFeeSerial}`),
     category: normalizeUserText(fee.category || "正常", { singleLine: true, compactCjkSpacing: true }) || "正常",
     name: normalizeUserText(fee.name, { singleLine: true, compactCjkSpacing: true }),
@@ -95,6 +96,16 @@ function createOrderFeeRow(fee = {}) {
 function normalizeOrderFeeRows(fees = []) {
   const rows = (Array.isArray(fees) ? fees : []).map((fee) => createOrderFeeRow(fee));
   return rows.length ? rows : [createOrderFeeRow()];
+}
+
+function orderFeesForEdit(order = {}) {
+  if (Array.isArray(order.fees) && order.fees.length) return order.fees;
+  return [["人民币", order.receivableRMB], ["港币", order.receivableHKD]]
+    .filter(([, amount]) => Number(amount) > 0)
+    .map(([currency, amount]) => ({
+      name: "中港运费", category: "正常", quantity: 1, currency,
+      unitPrice: Number(amount), amount: Number(amount), unitPriceManual: true, amountManual: true
+    }));
 }
 
 function parseOrderFreightTemplate(item) {
@@ -167,12 +178,17 @@ function payloadOrderFeeRows(fees = []) {
   return normalizeOrderFeeRows(fees)
     .filter((fee) => fee.name)
     .map((fee) => ({
+      ...fee,
       category: fee.category,
       name: fee.name,
       quantity: Number(fee.quantity || 1),
       unitPrice: Number(fee.unitPrice || 0),
       currency: fee.currency || "港币",
       amount: Number(fee.amount || 0),
+      // Older orders can have a saved amount with no manual flag or unit price.
+      // Keep the displayed amount when this editor did not recalculate it.
+      amountManual: Math.abs(Number(fee.amount || 0) - Number((Number(fee.quantity || 1) * Number(fee.unitPrice || 0)).toFixed(2))) > 0.001
+        || fee.amountManual === true || fee.amount_manual === true,
       cost: fee.cost === "" ? null : Number(fee.cost || 0),
       remark: fee.remark || "",
       attachments: Array.isArray(fee.attachments)
@@ -1064,13 +1080,29 @@ Page({
     vehicles: []
   },
 
-  onLoad() {
+  async onLoad() {
+    this.initializingOrder = true;
     enableShareMenu();
     this.addressBookAreaCatalog = buildAddressBookAreaCatalog();
     const context = getDispatchFormContext();
     const mode = context.mode || "new";
     const date = context.date || todayInputValue();
-    const sourceRow = context.row || null;
+    let sourceRow = context.row || null;
+    if (isOrderEditMode(mode)) {
+      try {
+        const orderNo = sourceRow && (sourceRow.orderNo || (sourceRow.order && sourceRow.order.no));
+        if (!orderNo) throw new Error("未找到订单，请返回刷新后重试");
+        const order = await api.getOrder(orderNo);
+        if (order?.no !== orderNo || order.feesLoaded !== true || !order.feesVersion || !Array.isArray(order.fees)) {
+          throw new Error("订单费用未完整加载，请重新进入");
+        }
+        sourceRow = Object.assign({}, sourceRow, { order });
+        this.orderFeesVersion = order.feesVersion;
+      } catch (error) {
+        wx.showToast({ title: error.message || "订单加载失败，请重新进入", icon: "none" });
+        return;
+      }
+    }
     const account = getApp().globalData.account || null;
     let form = formFromDispatchRow(sourceRow || {}, date);
     if (mode === "new") {
@@ -1098,7 +1130,7 @@ Page({
       form,
       ...locationPatch,
       businessTypeOptions: isOrderEditMode(mode) ? ORDER_BUSINESS_TYPE_OPTIONS : BUSINESS_TYPE_OPTIONS,
-      orderFeeRows: isOrderEditMode(mode) ? normalizeOrderFeeRows(sourceRow && sourceRow.order && sourceRow.order.fees) : [createOrderFeeRow()],
+      orderFeeRows: isOrderEditMode(mode) ? normalizeOrderFeeRows(orderFeesForEdit(sourceRow.order)) : [createOrderFeeRow()],
       loadTimePickerValue: loadTimePickerValueFromText(form.loadTime),
       mode,
       canDeleteOrder: isOrderEditMode(mode) && Boolean(form.orderNo) && canDeleteOrderForAccount(account, form),
@@ -1109,6 +1141,7 @@ Page({
       isOrderEditMode: isOrderEditMode(mode)
     });
     wx.setNavigationBarTitle({ title: titleForMode(mode) });
+    this.initializingOrder = false;
     if (isOrderEditMode(mode) && form.orderNo) {
       this.loadOrderAttachments(form.orderNo).catch((error) => {
         console.warn("读取订单附件失败", error);
@@ -1613,6 +1646,26 @@ Page({
       const quantity = Number(field === "quantity" ? event.detail.value : nextRow.quantity);
       const unitPrice = Number(field === "unitPrice" ? event.detail.value : nextRow.unitPrice);
       nextRow.amount = Number(((Number.isFinite(quantity) ? quantity : 0) * (Number.isFinite(unitPrice) ? unitPrice : 0)).toFixed(2));
+      nextRow.amountManual = false;
+      nextRow.amount_manual = false;
+      if (field === "unitPrice") nextRow.unitPriceManual = true;
+    }
+    if (field === "amount") nextRow.amountManual = true;
+    if (field === "cost") {
+      nextRow.costManual = true;
+      nextRow.cost_manual = true;
+      nextRow.costHKD = nextRow.cost_hkd = null;
+      nextRow.costRMB = nextRow.cost_rmb = null;
+      nextRow.costParts = nextRow.cost_parts = nextRow.cost_parts_json = [];
+      nextRow.costPartsJson = nextRow._costParts = [];
+      nextRow.costSplit = nextRow.cost_split = nextRow._costSplit = false;
+      nextRow.costSplitManual = nextRow.cost_split_manual = nextRow._costSplitManual = false;
+    }
+    if (["quantity", "unitPrice", "amount", "cost"].includes(field)) {
+      const fxLinks = { ...(nextRow.fxLinks || {}) };
+      delete fxLinks[field];
+      if (field === "quantity" || field === "unitPrice") delete fxLinks.amount;
+      nextRow.fxLinks = fxLinks;
     }
     rows[index] = createOrderFeeRow(nextRow);
     this.setData({ orderFeeRows: rows });
@@ -2248,6 +2301,10 @@ Page({
 
   async submitForm() {
     if (this.data.saving) return;
+    if (this.initializingOrder) {
+      wx.showToast({ title: "订单尚未加载完成，请稍候或重新进入", icon: "none" });
+      return;
+    }
     const form = normalizeDispatchFormForSave(Object.assign({}, this.data.form));
     const customer = this.findMatchedCustomer();
     if (!customer) {
@@ -2292,6 +2349,7 @@ Page({
       if (isOrderEditMode(this.data.mode)) {
         payload.status = form.status || "待确认";
         payload.fees = payloadOrderFeeRows(this.data.orderFeeRows || []);
+        payload.feesVersion = this.orderFeesVersion || "";
       }
       if (shouldCreateOrder) {
         delete payload.dispatchNo;
@@ -2301,6 +2359,7 @@ Page({
         ? await api.createOrder(payload)
         : await api.updateOrder(form.orderNo, payload);
       if (isOrderEditMode(this.data.mode) && Array.isArray(order.fees)) {
+        this.orderFeesVersion = order.feesVersion || "";
         this.setData({ orderFeeRows: normalizeOrderFeeRows(order.fees) });
       }
       if (shouldCreateOrder) createdOrderNo = String(order.no || "").trim();

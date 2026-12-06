@@ -70,6 +70,8 @@ test("customer statement renderers request the trip number column", async () => 
   const stop = new Error("columns captured");
   let captured;
   const context = vm.createContext({
+    STATEMENT_TABLE_BORDER_WIDTH: 1.5,
+    STATEMENT_TABLE_BORDER_COLOR: "#000000",
     normalizeExportTemplate: () => null,
     isCustomerStatementExportTitle: (title) => title.startsWith("客户对账单"),
     isSupplierStatementExportTitle: () => false,

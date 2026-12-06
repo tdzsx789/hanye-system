@@ -2635,6 +2635,8 @@ const orderForm = reactive({
 });
 const orderFees = ref([]);
 const orderAssignmentBase = ref(null);
+const orderFeesVersion = ref("");
+let orderModalLoadSerial = 0;
 const orderFeeAssigneeDrafts = reactive(new WeakMap());
 const ORDER_FEE_FX_FIELDS = ["unitPrice", "amount", "cost"];
 const ORDER_FEE_FX_FIELD_LABELS = {
@@ -6905,6 +6907,8 @@ async function saveEditedDispatchPlanRow() {
       if (currentOrder) {
         const item = await ordersApi.updateOrder(currentOrder.no, {
           ...currentOrder,
+          fees: undefined,
+          feesVersion: undefined,
           customerId: matchedCustomer.id,
           customer: matchedCustomer.name,
           dispatchCustomerIds: updatedRow.customerIds,
@@ -7182,7 +7186,8 @@ function dispatchSplitRowFromCustomerOrder(sourceRow = {}, order = {}, customer 
 }
 
 async function createDispatchCustomerOrdersForRow(sourceRow = {}, customers = [], options = {}) {
-  const sourceOrder = options.sourceOrder || sourceRow.order || dispatchRowLiveOrder(sourceRow) || {};
+  let sourceOrder = options.sourceOrder || sourceRow.order || dispatchRowLiveOrder(sourceRow) || {};
+  if (sourceOrder.no) sourceOrder = await ordersApi.getOrder(sourceOrder.no);
   const normalizedCustomers = dispatchCustomerSelectionFromValues(
     customers.map((customer) => customer?.id || ""),
     customers.map((customer) => customer?.name || "")
@@ -7201,7 +7206,8 @@ async function createDispatchCustomerOrdersForRow(sourceRow = {}, customers = []
     primaryOrder = await ordersApi.updateOrder(sourceOrder.no, {
       ...sourceOrder,
       ...updatePayload,
-      fees: Array.isArray(sourceOrder.fees) ? sourceOrder.fees : updatePayload.fees,
+      fees: undefined,
+      feesVersion: undefined,
       customerId: primaryCustomer.id || sourceOrder.customerId || "",
       customer: primaryCustomer.name || sourceOrder.customer || "",
       skipSignValidation: true
@@ -7984,7 +7990,7 @@ async function applyDispatchPlanToOrders() {
 	        unloading: row.unloading || order.unloading || "",
 	        unloadingLocations: cloneDispatchLocationEntries(recordDispatchLocationEntries(row, "unloading", order))
 	      };
-      const item = await ordersApi.updateOrder(order.no, { ...nextOrder, skipSignValidation: true });
+      const item = await ordersApi.updateOrder(order.no, { ...nextOrder, fees: undefined, feesVersion: undefined, skipSignValidation: true });
       orderRows.value = orderRows.value.map((current) => current.no === item.no ? item : current);
     }
     saveDispatchPlan({ silent: true });
@@ -12208,17 +12214,19 @@ function buildFinanceSummary(sourceOrders, sourceWageRows) {
   const driverAdvanceHKD = sourceWageRows.reduce((sum, row) => sum + row.advanceFee, 0);
   const driverAdvanceRMB = sourceWageRows.reduce((sum, row) => sum + row.advanceFeeRMB, 0);
   const supplierAdvanceHKD = sourceOrders
-    .filter(orderAdvanceFeeBelongsToSupplier)
-    .reduce((sum, order) => sum + orderAdvanceFeeHKD(order), 0);
+    .flatMap((order) => supplierOrderCostFeeRows(order))
+    .filter(isAdvanceFee)
+    .reduce((sum, fee) => sum + feeAmountHKD(fee), 0);
   const supplierAdvanceRMB = sourceOrders
-    .filter(orderAdvanceFeeBelongsToSupplier)
-    .reduce((sum, order) => sum + orderAdvanceFeeRMB(order), 0);
-  const outsourcedHKD = sourceOrders.reduce((sum, order) => sum + supplierOrderPayableBreakdown(order).payableHKD, 0);
-  const supplierPayableHKD = sourceOrders
+    .flatMap((order) => supplierOrderCostFeeRows(order))
+    .filter(isAdvanceFee)
+    .reduce((sum, fee) => sum + feeAmountRMB(fee), 0);
+  const outsourcedHKD = sourceOrders
     .filter(orderAdvanceFeeBelongsToSupplier)
     .reduce((sum, order) => sum + supplierOrderPayableBreakdown(order).payableHKD, 0);
+  const supplierPayableHKD = sourceOrders
+    .reduce((sum, order) => sum + supplierOrderPayableBreakdown(order).payableHKD, 0);
   const supplierPayableRMB = sourceOrders
-    .filter(orderAdvanceFeeBelongsToSupplier)
     .reduce((sum, order) => sum + supplierOrderPayableBreakdown(order).payableRMB, 0);
   return {
     orderCount: sourceOrders.length,
@@ -12233,6 +12241,7 @@ function buildFinanceSummary(sourceOrders, sourceWageRows) {
     outsourcedHKD,
     supplierPayableHKD,
     supplierPayableRMB,
+    supplierOrderCount: sourceOrders.filter((order) => statementSupplierOrderMatchesEntity(order)).length,
     outsourcedOrderCount: sourceOrders.filter((order) => order.vehicleSource === "外派车辆").length
   };
 }
@@ -14016,7 +14025,6 @@ function bossVehicleCostForOrders(sourceOrders, filterKey) {
   const driverPayHKD = wageRows.reduce((sum, row) => sum + row.total, 0);
   const driverPayRMB = wageRows.reduce((sum, row) => sum + row.totalRMB, 0);
   const supplierPay = sourceOrders
-    .filter((order) => order.vehicleSource === "外派车辆")
     .reduce((sum, order) => {
       const payable = supplierOrderPayableBreakdown(order);
       return {
@@ -14319,7 +14327,7 @@ const bossCompanyProfitDisplayRows = computed(() => {
         salaryExpenses: salaryExpensesRMB ? moneyRmbDisplay(salaryExpensesRMB) : "-",
         otherCompanyExpenses: otherCompanyExpensesRMB ? moneyRmbDisplay(otherCompanyExpensesRMB) : "-",
         missingCostCount: vehicleCost.companyCoveredCost.missingCostCount + transportOrders.reduce((sum, order) => {
-          const supplier = order.vehicleSource === "外派车辆" ? supplierOrderPayableBreakdown(order) : { missingCostCount: 0 };
+          const supplier = supplierOrderPayableBreakdown(order);
           return sum + Number(supplier.missingCostCount || 0) + Number(orderDriverPayBreakdown(order).missingCostCount || 0);
         }, 0),
         uncostedCustomsCount: group.customsRows.length,
@@ -14521,9 +14529,7 @@ const bossCustomerProfitDisplayRows = computed(() => {
     const row = ensureCustomerGroup(order.customer, order.customerId || order.customer_id);
     const revenue = orderCustomerReceivableBreakdown(order);
     const driverCost = orderDriverPayBreakdown(order);
-    const supplierCost = order.vehicleSource === "外派车辆"
-      ? supplierOrderPayableBreakdown(order)
-      : { payableHKD: 0, payableRMB: 0, missingCostCount: 0 };
+    const supplierCost = supplierOrderPayableBreakdown(order);
     const companyCost = companyCoveredOrderCostBreakdown(order);
     const periodMonth = inputMonthKey(order.date) || bossVehicleExchangeRatePeriodMonth(bossPeriodFilter.value);
     orderLinkedCustomsBusinessIdsValue(order).forEach((id) => {
@@ -14741,8 +14747,7 @@ function statementCustomerOrderMatchesEntity(order = {}, entityName = "", custom
 }
 
 function statementSupplierOrderMatchesEntity(order = {}, entityName = "") {
-  return normalizeVehicleSource(order.vehicleSource) === "外派车辆"
-    && supplierOrderCostFeeRows(order, entityName).length > 0;
+  return supplierOrderCostFeeRows(order, entityName).length > 0;
 }
 
 function statementCustomsRowMatchesEntity(row = {}, entityName = "") {
@@ -15274,7 +15279,6 @@ function statementCustomerRank(row = {}) {
 function buildStatementSupplierRows(sourceOrders) {
   const groups = new Map();
   sourceOrders
-    .filter((order) => order.vehicleSource === "外派车辆" && order.supplier)
     .forEach((order) => {
       supplierOrderFeeSupplierNames(order).forEach((supplierName) => {
         const existingKey = Array.from(groups.keys()).find((key) => supplierEntityNamesMatch(key, supplierName));
@@ -17024,7 +17028,7 @@ function saveStatementExportSettings() {
 function orderBelongsToPartner(order, partner) {
   if (!partner) return false;
   if (partner.type === "供应商") {
-    return order.vehicleSource === "外派车辆" && order.supplier === partner.name;
+    return statementSupplierOrderMatchesEntity(order, partner.name || partner.id);
   }
   return order.customerId === partner.id || order.customer === partner.name;
 }
@@ -27240,7 +27244,10 @@ function dataLoadScopeMatches(moduleScope = "all", moduleIds = []) {
 }
 
 function dataLoadScopeNeedsFeeItems(moduleScope = "all") {
-  return dataLoadScopeMatches(moduleScope, ["orders", "freight", "templates", "financeWages"]);
+  return dataLoadScopeMatches(moduleScope, [
+    "customers", "orders", "freight", "templates", "financeWages", "financeCosts", "financeSupplierStatements",
+    ...BOSS_CENTER_MODULES
+  ]);
 }
 
 function currentAuditDataSnapshot() {
@@ -28268,6 +28275,7 @@ function resetOrderForm() {
   autoEnabledOrderRequiredFieldKey.value = "";
   orderCustomsDeclarationNoDraft.value = "";
   orderAssignmentBase.value = null;
+  orderFeesVersion.value = "";
   Object.assign(orderForm, {
     dispatchNo: "",
     customerId: "",
@@ -28594,8 +28602,38 @@ function normalizeOrderDriversForSave() {
   }
 }
 
+async function loadOrderForEdit(order) {
+  const item = await ordersApi.getOrder(order.no);
+  if (item?.no !== order.no || item.feesLoaded !== true || !Array.isArray(item.fees) || !item.feesVersion) {
+    throw new Error("订单费用未完整加载，请重新打开订单");
+  }
+  orderRows.value = orderRows.value.map((row) => row.no === item.no ? item : row);
+  return item;
+}
+
+function orderFeesForEdit(order = {}) {
+  if (Array.isArray(order.fees) && order.fees.length) return order.fees;
+  // Early orders stored only currency totals. Reconstruct editable freight
+  // rows in memory so saving unrelated fields cannot zero those amounts.
+  return [["人民币", order.receivableRMB], ["港币", order.receivableHKD]]
+    .filter(([, amount]) => Number(amount) > 0)
+    .map(([currency, amount]) => ({
+      name: "中港运费", category: "正常", quantity: 1, currency,
+      unitPrice: Number(amount), amount: Number(amount), unitPriceManual: true, amountManual: true
+    }));
+}
+
 async function openOrderModal(customer = null, order = null, options = {}) {
-  await ensureReferenceDataLoaded();
+  const requestSerial = ++orderModalLoadSerial;
+  try {
+    await ensureReferenceDataLoaded();
+    if (order?.no) order = await loadOrderForEdit(order);
+  } catch (error) {
+    if (requestSerial === orderModalLoadSerial) notify(error.message || "订单加载失败，请重试");
+    return;
+  }
+  if (requestSerial !== orderModalLoadSerial) return;
+  orderFeesVersion.value = order?.feesVersion || "";
   closeOrderDetail();
   orderCustomsStatementSelectedId.value = "";
   orderCustomsStatementSelectedIds.value = [];
@@ -28672,7 +28710,8 @@ async function openOrderModal(customer = null, order = null, options = {}) {
     orderCustomsStatementSelectedId.value = orderCustomsStatementSelectedIds.value[0] || "";
     applyOrderRequiredFieldDefaults({ force: true });
     syncOrderCustomerFeatureFields({ preserveExisting: true });
-    orderFees.value = (order.fees?.length ? order.fees : [
+    const editableFees = orderFeesForEdit(order);
+    orderFees.value = (editableFees.length ? editableFees : [
       {
         feeItemId: "",
         category: "正常",
@@ -28705,6 +28744,9 @@ async function openOrderModal(customer = null, order = null, options = {}) {
       const manualAmount = hasAmountManualFlag
         ? booleanFlag(fee.amountManual ?? fee.amount_manual ?? fee.manualAmount ?? fee._manualAmount, false)
         : legacyManualAmount;
+      const savedAmountDiffers = fee.amount != null && String(fee.amount).trim() !== ""
+        && Math.abs(Number(fee.amount) - Number(((Number(fee.quantity) > 0 ? Number(fee.quantity) : 1)
+          * Number(fee.unitPrice ?? fee.unit_price ?? 0)).toFixed(2))) > 0.001;
       const manualCurrency = hasCurrencyManualFlag
         ? booleanFlag(fee.currencyManual ?? fee.currency_manual ?? fee.manualCurrency ?? fee._manualCurrency, false)
         : (isFreightFeeRow(fee) && Boolean(fee.currency) && Boolean(order.currency) && currencyCodeDisplay(fee.currency) !== currencyCodeDisplay(order.currency));
@@ -28720,7 +28762,7 @@ async function openOrderModal(customer = null, order = null, options = {}) {
         _manualUnitPrice: manualUnitPrice,
         currency: fee.currency || "",
         amount: fee.amount,
-        _manualAmount: manualAmount,
+        _manualAmount: manualAmount || savedAmountDiffers,
         cost: savedCost ?? 0,
         _savedCost: savedCost,
         costManual: fee.costManual ?? fee.cost_manual ?? fee.manualCost ?? fee._manualCost ?? false,
@@ -28771,6 +28813,7 @@ async function openOrderModal(customer = null, order = null, options = {}) {
 }
 
 function closeOrderModal() {
+  orderModalLoadSerial += 1;
   stopModalDrag();
   orderModalOpen.value = false;
   orderAuditMode.value = false;
@@ -28801,6 +28844,10 @@ async function saveOrder(options = {}) {
   const closeAfterSave = options.closeAfterSave !== false;
   const notifySuccess = options.notifySuccess !== false;
   try {
+    if (editingOrderNo.value && !orderFeesVersion.value) {
+      notify("订单费用未完整加载，请重新打开订单后再保存");
+      return null;
+    }
     if (orderAttachmentUploading.value) {
       notify("附件正在上传，请稍候再保存订单");
       return null;
@@ -28860,9 +28907,11 @@ async function saveOrder(options = {}) {
     };
     payload.customerId = String(selectedCustomer.id);
     payload.customer = String(selectedCustomer.name || "");
+    if (editingOrderNo.value) payload.feesVersion = orderFeesVersion.value;
     const item = editingOrderNo.value
       ? await ordersApi.updateOrder(editingOrderNo.value, payload)
       : await ordersApi.createOrder(payload);
+    orderFeesVersion.value = item.feesVersion || "";
     const savedAssignment = normalizedOrderAssignmentBase(item);
     Object.assign(orderForm, savedAssignment);
     orderAssignmentBase.value = savedAssignment;
@@ -30191,40 +30240,41 @@ function supplierEntityNamesMatch(left = "", right = "") {
 
 function supplierOrderFeeAssigneeNames(fee = {}, order = {}) {
   if (isCompanyCoveredFee(fee)) return [];
+  const isOutsourced = normalizeVehicleSource(order.vehicleSource) === "外派车辆";
   const explicitRole = String(fee.driverRole || fee.driver_role || "").trim();
   const hasManualAssignment = orderFeeHasManualAssignee(fee) || explicitRole === "手动指定";
   // Keep the stored order supplier as the automatic assignment. This keeps
   // existing statement keys/status records stable while alias matching still
   // allows a short-name manual assignment to match the same supplier.
-  if (!hasManualAssignment && normalizeVehicleSource(order.vehicleSource) === "外派车辆") {
-    return uniqueOrderCostNames([order.supplier]);
-  }
-  const names = orderFeeAssigneeNames(fee, order);
-  if (names.length) return names;
-  // A deliberately blank manual assignment means the fee has no supplier
-  // destination. Do not silently send it back to the order supplier.
-  if (hasManualAssignment) return [];
-  return uniqueOrderCostNames([supplierDisplayLabel(order.supplier) || order.supplier]);
+  if (!hasManualAssignment) return isOutsourced ? uniqueOrderCostNames([order.supplier]) : [];
+  // Own-vehicle orders may subcontract individual fees. Only a registered
+  // supplier is a supplier destination; automatic drivers and other free-text
+  // assignees must not become suppliers when the vehicle-source gate is lifted.
+  if (!orderFeeHasManualAssignee(fee)) return [];
+  return orderFeeAssigneeNames(fee, order)
+    .filter((name) => isOutsourced || findPartnerByTypedLabel(name, "供应商"));
 }
 
 function supplierOrderFeeBelongsToSupplier(fee = {}, order = {}, supplierName = "") {
   const target = String(supplierName || "").trim();
-  if (!target) return true;
-  return supplierOrderFeeAssigneeNames(fee, order)
-    .some((assignee) => supplierEntityNamesMatch(assignee, target));
+  const names = supplierOrderFeeAssigneeNames(fee, order);
+  return target
+    ? names.some((assignee) => supplierEntityNamesMatch(assignee, target))
+    : names.length > 0;
 }
 
 function supplierOrderFeeSupplierNames(order = {}) {
-  return Array.from(new Set(
-    (Array.isArray(order.fees) ? order.fees : [])
-      .filter((fee) => String(fee?.name || "").trim() && !isCompanyCoveredFee(fee))
-      .flatMap((fee) => supplierOrderFeeAssigneeNames(fee, order))
-      .filter(Boolean)
-  ));
+  return (Array.isArray(order.fees) ? order.fees : [])
+    .filter((fee) => String(fee?.name || "").trim() && !isCompanyCoveredFee(fee))
+    .flatMap((fee) => supplierOrderFeeAssigneeNames(fee, order))
+    .filter(Boolean)
+    .reduce((names, name) => {
+      if (!names.some((existing) => supplierEntityNamesMatch(existing, name))) names.push(name);
+      return names;
+    }, []);
 }
 
 function supplierOrderCostFeeRows(order = {}, supplierName = "") {
-  if (order.vehicleSource !== "外派车辆" || !String(order.supplier || "").trim()) return [];
   return (Array.isArray(order.fees) ? order.fees : [])
     .filter((fee) =>
       String(fee?.name || "").trim()
@@ -30327,13 +30377,14 @@ function supplierStatementTemplateOrders(orders = [], supplierName = "") {
 
 function exportSupplierCustomerOrdersCsv() {
   const orders = customerOrderExportScope();
+  const supplierName = selectedCustomer.value?.name || "";
   if (!orders.length) {
     notify("没有可导出的供应商订单");
     return;
   }
-  const missingCostOrders = orders.filter((order) => supplierOrderPayableBreakdown(order).missingCostCount > 0);
+  const missingCostOrders = orders.filter((order) => supplierOrderPayableBreakdown(order, supplierName).missingCostCount > 0);
   const rows = orders.map((order, index) => {
-    const payable = supplierOrderPayableBreakdown(order);
+    const payable = supplierOrderPayableBreakdown(order, supplierName);
     return [
       index + 1,
       order.dispatchNo || "",
@@ -30354,7 +30405,7 @@ function exportSupplierCustomerOrdersCsv() {
       payable.payableHKD,
       payable.payableRMB,
       supplierOrderCostStatus(payable),
-      supplierOrderPayableDetailText(order),
+      supplierOrderPayableDetailText(order, payable),
       order.status || ""
     ];
   });
@@ -38546,7 +38597,7 @@ function orderDetailFeeRows(order = {}) {
           <div class="finance-summary-card"><span>司机代垫</span><strong>{{ moneyPair(financeSummary.driverAdvanceHKD, financeSummary.driverAdvanceRMB) }}</strong></div>
           <div class="finance-summary-card"><span>预支杂费</span><strong>{{ financeWageAdjustmentsSummaryText(financeWageRows) }}</strong></div>
           <div class="finance-summary-card"><span>供应商代垫</span><strong>{{ moneyPair(financeSummary.supplierAdvanceHKD, financeSummary.supplierAdvanceRMB) }}</strong></div>
-          <div class="finance-summary-card"><span>外派应付</span><strong>{{ moneyPair(financeSummary.supplierPayableHKD, financeSummary.supplierPayableRMB) }}</strong></div>
+          <div class="finance-summary-card"><span>供应商应付</span><strong>{{ moneyPair(financeSummary.supplierPayableHKD, financeSummary.supplierPayableRMB) }}</strong></div>
         </div>
         <div class="table-card finance-table-card finance-wage-card">
           <div class="data-table-toolbar">
@@ -38992,7 +39043,7 @@ function orderDetailFeeRows(order = {}) {
           <div class="finance-summary-card"><span>订单数</span><strong>{{ statementSummary.orderCount }}</strong></div>
           <div class="finance-summary-card"><span>应收港币</span><strong>HKD {{ money(statementSummary.receivableHKD) }}</strong></div>
           <div class="finance-summary-card"><span>应收人民币</span><strong>RMB {{ money(statementSummary.receivableRMB) }}</strong></div>
-          <div class="finance-summary-card"><span>外派成本</span><strong>{{ moneyPair(statementSummary.supplierPayableHKD, statementSummary.supplierPayableRMB) }}</strong></div>
+          <div class="finance-summary-card"><span>供应商成本</span><strong>{{ moneyPair(statementSummary.supplierPayableHKD, statementSummary.supplierPayableRMB) }}</strong></div>
         </div>
         <div class="finance-insight-grid statement-customer-section" @click="closeStatementExportMenu">
           <div class="table-card finance-tool-card statement-customer-card">
@@ -39105,7 +39156,7 @@ function orderDetailFeeRows(order = {}) {
             <tbody>
               <tr><td>订单应收</td><td>{{ statementSummary.orderCount }}</td><td>HKD {{ money(statementSummary.receivableHKD) }}</td><td>RMB {{ money(statementSummary.receivableRMB) }}</td><td>按订单应收金额汇总</td></tr>
               <tr><td>司机工资</td><td>{{ statementWageRows.length }}</td><td>HKD {{ money(statementSummary.driverPayableHKD) }}</td><td>RMB {{ money(statementSummary.driverPayableRMB) }}</td><td>按订单代垫和预支杂费汇总</td></tr>
-              <tr><td>外派车辆成本</td><td>{{ statementSummary.outsourcedOrderCount }}</td><td>HKD {{ money(statementSummary.supplierPayableHKD) }}</td><td>RMB {{ money(statementSummary.supplierPayableRMB) }}</td><td>按外派订单收费项目的成本汇总</td></tr>
+              <tr><td>供应商成本</td><td>{{ statementSummary.supplierOrderCount }}</td><td>HKD {{ money(statementSummary.supplierPayableHKD) }}</td><td>RMB {{ money(statementSummary.supplierPayableRMB) }}</td><td>按收费项目的供应商归属汇总成本</td></tr>
             </tbody>
           </table>
         </div>
@@ -39208,7 +39259,7 @@ function orderDetailFeeRows(order = {}) {
             <div class="table-card-head">
               <div>
                 <strong>供应商账单列表</strong>
-                <span>{{ statementMonthRangeLabel() }} · 外派车辆供应商</span>
+                <span>{{ statementMonthRangeLabel() }} · 按收费项目的供应商归属汇总</span>
               </div>
             </div>
             <table class="data-table compact statement-supplier-table">

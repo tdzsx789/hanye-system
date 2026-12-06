@@ -122,6 +122,7 @@ export const VEHICLE_ANNUAL_EXPENSE_NAMES = ["大陆保险", "香港保险", "�
 export const VEHICLE_ANNUAL_EXPENSE_MONTH_BASED_NAMES = ["牌头费"];
 
 export const AUDIT_ACTION_LABELS = {
+  update_fees: "修改订单费用",
   create: "新增",
   update: "修改",
   update_status: "修改状态",

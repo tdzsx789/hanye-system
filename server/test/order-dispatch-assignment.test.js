@@ -273,6 +273,8 @@ function updateRouteContext({ existing, rows }) {
     lockOrderDispatchSync: async () => {},
     updateOrderRow: async (_no, item) => { state.order = { ...state.order, ...item }; },
     saveOrderFees: async () => {},
+    hydrateOrderFees: async (orders) => orders.map((order) => ({ ...order, fees: [], feesVersion: "test" })),
+    calculateOrderReceivables: () => ({ receivableHKD: 0, receivableRMB: 0 }),
     ORDER_STATUS_TO_DISPATCH_STATUS: {},
     syncDispatchPlanRowsRemarkFromOrder: async () => {},
     updateDispatchPlanRowsJson: async (_date, json) => { state.rows = JSON.parse(json); },

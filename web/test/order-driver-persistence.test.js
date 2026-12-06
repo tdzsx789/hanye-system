@@ -35,6 +35,7 @@ function saveContext(mode = "双司机") {
     dispatchPlanRows: { value: rows },
     editingOrderNo: { value: "O1" },
     orderAssignmentBase: { value: null },
+    orderFeesVersion: { value: "saved-fees-version" },
     orderAttachmentUploading: { value: false },
     orderIsCustomsOnly: { value: false },
     pendingDispatchBindId: { value: "" },
@@ -95,6 +96,31 @@ test("switching back to a single driver clears the cached mainland rider", async
   assert.equal(reopened.hkDriver, "");
   assert.equal(reopened.mainlandDriver, "");
   assert.equal(ctx.dispatchPlanRows.value[0].mainland_driver, "");
+});
+
+test("saving fees sends the version loaded with the form and retains it on conflict", async () => {
+  const ctx = saveContext();
+  const originalDraft = ctx.orderFees.value;
+  let payload;
+  ctx.ordersApi.updateOrder = async (_no, body) => {
+    payload = body;
+    throw new Error("订单费用已被其他操作更新，本次未保存");
+  };
+  assert.equal(await ctx.saveOrder({ closeAfterSave: false }), null);
+  assert.equal(payload.feesVersion, "saved-fees-version");
+  assert.equal(ctx.orderFees.value, originalDraft);
+  assert.equal(ctx.orderFeesVersion.value, "saved-fees-version");
+  assert.match(ctx.lastNotice, /本次未保存/);
+});
+
+test("an incompletely loaded editor cannot save an empty fee list", async () => {
+  const ctx = saveContext();
+  ctx.orderFeesVersion.value = "";
+  let requested = false;
+  ctx.ordersApi.updateOrder = async () => { requested = true; };
+  assert.equal(await ctx.saveOrder(), null);
+  assert.equal(requested, false);
+  assert.match(ctx.lastNotice, /未完整加载/);
 });
 
 test("opening a historical double-driver order preserves it despite a single-driver dispatch cache", () => {

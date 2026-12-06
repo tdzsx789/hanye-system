@@ -48,6 +48,10 @@ function createOrder(payload) {
   return request("/orders", { method: "POST", data: payload });
 }
 
+function getOrder(orderNo) {
+  return request(`/orders/${encodeURIComponent(orderNo)}`);
+}
+
 function updateOrder(orderNo, payload) {
   return request(`/orders/${encodeURIComponent(orderNo)}`, {
     method: "PATCH",
@@ -139,6 +143,7 @@ module.exports = {
   createCustomerContact,
   deleteOrder,
   getCurrentAccount,
+  getOrder,
   getDispatchPlan,
   listCustomers,
   listFreightRates,

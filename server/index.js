@@ -1188,7 +1188,8 @@ function mapOrder(row) {
     sixSheetEnabled: Boolean(row.six_sheet_enabled),
     sixSheetNo: userTextValue(row.six_sheet_no),
     chargedAt: userTextValue(row.charged_at),
-    fees: []
+    fees: [],
+    feesLoaded: false
   };
 }
 
@@ -2880,6 +2881,16 @@ function isSupplierStatementExportTitle(title = "") {
   return textValue(title).trim().startsWith("供应商对账单");
 }
 
+// Keep printed statements legible, including exports from older templates.
+const STATEMENT_TABLE_BORDER_COLOR = "#000000";
+const STATEMENT_TABLE_BORDER_WIDTH = 1.5;
+const STATEMENT_TABLE_EXCEL_BORDER = { style: "medium", color: { argb: "FF000000" } };
+
+function statementExcelTableBorder() {
+  const border = STATEMENT_TABLE_EXCEL_BORDER;
+  return { top: border, left: border, bottom: border, right: border };
+}
+
 function shouldIncludeSettlementTotal(title = "", exchangeInput = null) {
   return isCustomerStatementExportTitle(title) && Boolean(normalizeExportExchange(exchangeInput));
 }
@@ -4333,7 +4344,7 @@ async function addStatementReceiptSheet(workbook, orders = []) {
     { width: receiptColumnWidth },
     { width: receiptColumnWidth }
   ];
-  const border = { style: "thin", color: { argb: excelArgb("#d9e3f2") } };
+  const border = STATEMENT_TABLE_EXCEL_BORDER;
   let cursorRow = 1;
   if (!receiptRows.length) {
     worksheet.mergeCells(cursorRow, 1, cursorRow, 3);
@@ -4658,7 +4669,7 @@ async function renderOrdersXlsxBuffer(orders, title = "订单导出", templatePa
   });
 
   const tableStartRow = headerBlockRows + 2;
-  const borderStyle = template?.tableBorderWidth === 0 ? undefined : {
+  const borderStyle = isCustomerStatement || isSupplierStatement ? STATEMENT_TABLE_EXCEL_BORDER : template?.tableBorderWidth === 0 ? undefined : {
     style: Number(template?.tableBorderWidth || 1) > 1 ? "medium" : "thin",
     color: { argb: excelArgb(template?.tableBorderColor || "#d9e3f2") }
   };
@@ -4940,18 +4951,13 @@ function kenfaSetCell(cell, value, options = {}) {
     wrapText: options.wrap !== false
   };
   if (options.border !== false) {
-    const border = { style: options.borderStyle || "thin", color: { argb: options.borderColor || "FF000000" } };
+    const border = { style: options.borderStyle || STATEMENT_TABLE_EXCEL_BORDER.style, color: { argb: options.borderColor || STATEMENT_TABLE_EXCEL_BORDER.color.argb } };
     cell.border = { top: border, left: border, bottom: border, right: border };
   }
   if (options.fill) {
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: excelArgb(options.fill) } };
   }
   if (options.numFmt) cell.numFmt = options.numFmt;
-}
-
-function kenfaThinBorder() {
-  const border = { style: "thin", color: { argb: "FF000000" } };
-  return { top: border, left: border, bottom: border, right: border };
 }
 
 function kenfaBlankMergedCell(worksheet, range, options = {}) {
@@ -4967,7 +4973,7 @@ function kenfaBlankMergedCell(worksheet, range, options = {}) {
   const endRow = Number(matchEnd[2]);
   for (let row = startRow; row <= endRow; row += 1) {
     for (let col = startCol; col <= endCol; col += 1) {
-      worksheet.getCell(row, col).border = options.border === false ? undefined : kenfaThinBorder();
+      worksheet.getCell(row, col).border = options.border === false ? undefined : statementExcelTableBorder();
     }
   }
 }
@@ -5295,7 +5301,8 @@ async function renderOrdersExcelHtml(orders, title = "订单导出", templatePay
   const headerBg = template?.tableHeaderBgColor || "#f1f5f9";
   const headerColor = template?.tableHeaderTextColor || "#1f2a44";
   const textColor = template?.tableTextColor || "#17233c";
-  const borderColor = template?.tableBorderColor || "#d9e3f2";
+  const borderColor = isCustomerStatement || isSupplierStatement ? STATEMENT_TABLE_BORDER_COLOR : template?.tableBorderColor || "#d9e3f2";
+  const borderWidth = isCustomerStatement || isSupplierStatement ? `${STATEMENT_TABLE_BORDER_WIDTH}pt` : "1px";
   const tableFontSize = Number(template?.tableFontSize || 11);
   const tableFontWeight = template?.tableBold ? 700 : 400;
   const tableHeaderFontWeight = template?.tableHeaderBold === false ? 400 : 700;
@@ -5327,7 +5334,7 @@ async function renderOrdersExcelHtml(orders, title = "订单导出", templatePay
     .header-line { font-weight: 700; line-height: 1.45; margin: 2px 0; }
     .data-table { border-collapse: collapse; width: ${tableWidthCss}; font-size: ${tableFontSize}px; text-align: ${tableAlign}; }
     .data-table th { background: ${headerBg}; color: ${headerColor}; font-weight: ${tableHeaderFontWeight}; }
-    .data-table th, .data-table td { border: 1px solid ${borderColor}; padding: 6px 8px; line-height: 1.25; mso-number-format: "\\@"; vertical-align: top; }
+    .data-table th, .data-table td { border: ${borderWidth} solid ${borderColor}; padding: 6px 8px; line-height: 1.25; mso-number-format: "\\@"; vertical-align: top; }
     .data-table th { overflow-wrap: anywhere; white-space: normal; }
     .data-table td { overflow-wrap: normal; white-space: nowrap; }
     .data-table th span { display: block; }
@@ -6177,6 +6184,8 @@ async function renderOrdersPdf(res, orders, title = "订单导出", templatePayl
   const template = normalizeExportTemplate(templatePayload);
   const isCustomerStatement = isCustomerStatementExportTitle(title);
   const isSupplierStatement = isSupplierStatementExportTitle(title);
+  const tableBorderWidth = isCustomerStatement || isSupplierStatement ? STATEMENT_TABLE_BORDER_WIDTH : template?.tableBorderWidth ?? 1;
+  const tableBorderColor = isCustomerStatement || isSupplierStatement ? STATEMENT_TABLE_BORDER_COLOR : template?.tableBorderColor;
   const exportOrders = isCustomerStatement ? await attachLinkedCustomsBusinessesToOrders(orders) : orders;
   const sourceColumns = exportColumnsForOrders(templatePayload, exportOrders, {
     includeChargeNoteColumn: isCustomerStatement,
@@ -6302,7 +6311,7 @@ async function renderOrdersPdf(res, orders, title = "订单导出", templatePayl
     usePdfFont();
     doc.fillColor(template?.tableHeaderTextColor || "#1f2a44").fontSize(template?.tableFontSize || 8);
     columns.forEach((column, columnIndex) => {
-      doc.lineWidth(template?.tableBorderWidth ?? 1).rect(x, y, column.width, tableHeaderHeight).strokeColor(template?.tableBorderColor || "#d9e3f2").stroke();
+      doc.lineWidth(tableBorderWidth).rect(x, y, column.width, tableHeaderHeight).strokeColor(tableBorderColor || "#d9e3f2").stroke();
       const currency = exportColumnCurrencyLabel(column);
       const labelHeight = currency ? Math.max(9, tableHeaderHeight * 0.45) : tableHeaderHeight - 8;
       const headerBold = exportColumnHeaderBold(column, template);
@@ -6355,7 +6364,7 @@ async function renderOrdersPdf(res, orders, title = "订单导出", templatePayl
         doc.rect(x, y, column.width, currentRowHeight).fill("#ffff00");
         doc.fillColor(template?.tableTextColor || "#17233c");
       }
-      doc.lineWidth(template?.tableBorderWidth ?? 1).rect(x, y, column.width, currentRowHeight).strokeColor(template?.tableBorderColor || "#e9eef6").stroke();
+      doc.lineWidth(tableBorderWidth).rect(x, y, column.width, currentRowHeight).strokeColor(tableBorderColor || "#e9eef6").stroke();
       const textOptions = {
         width: column.width - 6,
         align: template?.tableAlign || "left",
@@ -8322,36 +8331,12 @@ function customsStatementExportContext(body = {}) {
   return { company, period, scope, start, end, rangeLabel, title, columns };
 }
 
-const CUSTOMS_STATEMENT_OUTER_BORDER = { style: "medium", color: { argb: "FF000000" } };
-const CUSTOMS_STATEMENT_INNER_BORDER = { style: "thin", color: { argb: "FF9CA3AF" } };
-const CUSTOMS_STATEMENT_HEADER_BORDER = { style: "thin", color: { argb: "FF6B7280" } };
 const CUSTOMS_STATEMENT_PAYMENT_FOOTER_LINES = [
   "费用请转入以下账号：",
   "户名：深圳市汉业国际货运代理有限公司",
   "账号：760164710106",
   "开户行：中国银行股份有限公司深圳河套皇岗分行"
 ];
-
-function customsStatementTableBorder(rowNumber, columnNumber, tableStartRow, tableEndRow, lastColumn, options = {}) {
-  const isHeader = rowNumber === tableStartRow;
-  const isTotal = Boolean(options.isTotal);
-  const isFirstColumn = columnNumber === 1;
-  const isLastColumn = columnNumber === lastColumn;
-  if (isHeader) {
-    return {
-      top: CUSTOMS_STATEMENT_OUTER_BORDER,
-      left: isFirstColumn ? CUSTOMS_STATEMENT_OUTER_BORDER : CUSTOMS_STATEMENT_HEADER_BORDER,
-      right: isLastColumn ? CUSTOMS_STATEMENT_OUTER_BORDER : CUSTOMS_STATEMENT_HEADER_BORDER,
-      bottom: CUSTOMS_STATEMENT_OUTER_BORDER
-    };
-  }
-  return {
-    top: isTotal ? CUSTOMS_STATEMENT_OUTER_BORDER : CUSTOMS_STATEMENT_INNER_BORDER,
-    left: isFirstColumn ? CUSTOMS_STATEMENT_OUTER_BORDER : CUSTOMS_STATEMENT_INNER_BORDER,
-    right: isLastColumn ? CUSTOMS_STATEMENT_OUTER_BORDER : CUSTOMS_STATEMENT_INNER_BORDER,
-    bottom: isTotal || rowNumber === tableEndRow ? CUSTOMS_STATEMENT_OUTER_BORDER : CUSTOMS_STATEMENT_INNER_BORDER
-  };
-}
 
 async function renderCustomsStatementXlsxBuffer(rows = [], context = {}) {
   const columns = Array.isArray(context.columns) && context.columns.length ? context.columns : CUSTOMS_STATEMENT_EXPORT_COLUMNS;
@@ -8410,7 +8395,7 @@ async function renderCustomsStatementXlsxBuffer(rows = [], context = {}) {
     cell.font = { name: "Microsoft YaHei", size: 10, bold: true, color: { argb: "FF1F2A44" } };
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
     cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-    cell.border = customsStatementTableBorder(tableStartRow, columnNumber, tableStartRow, tableEndRow, mergeEndColumn);
+    cell.border = statementExcelTableBorder();
   }
 
   bodyRows.forEach((values, rowIndex) => {
@@ -8455,7 +8440,7 @@ async function renderCustomsStatementXlsxBuffer(rows = [], context = {}) {
       if (isTotalRow) {
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
       }
-      cell.border = customsStatementTableBorder(rowNumber, columnNumber, tableStartRow, tableEndRow, mergeEndColumn, { isTotal: isTotalRow });
+      cell.border = statementExcelTableBorder();
     }
   });
 
@@ -8482,8 +8467,9 @@ function customsPdfText(doc, text, x, y, options = {}, bold = false) {
 
 function drawCustomsPdfCell(doc, text, x, y, width, height, options = {}) {
   const fill = options.fill || "#ffffff";
-  const stroke = options.stroke || "#d9e3f2";
+  const stroke = options.stroke || STATEMENT_TABLE_BORDER_COLOR;
   doc.save();
+  doc.lineWidth(STATEMENT_TABLE_BORDER_WIDTH);
   doc.rect(x, y, width, height).fillAndStroke(fill, stroke);
   doc.restore();
   doc.fillColor(options.color || "#17233c").fontSize(options.fontSize || 6.2);
@@ -9066,7 +9052,21 @@ async function hydrateOrderFees(orders) {
     if (!feeMap.has(fee.order_no)) feeMap.set(fee.order_no, []);
     feeMap.get(fee.order_no).push(mapOrderFee(fee));
   });
-  return orders.map((item) => ({ ...item, fees: feeMap.get(item.no) || [] }));
+  return orders.map((item) => {
+    const fees = feeMap.get(item.no) || [];
+    return { ...item, fees, feesLoaded: true, feesVersion: orderFeesVersion(fees) };
+  });
+}
+
+function orderFeesVersion(fees = []) {
+  return crypto.createHash("sha256").update(JSON.stringify(fees)).digest("hex");
+}
+
+function orderFeesAuditSnapshot(fees = [], currency = "港币") {
+  return fees.map((fee) => ({
+    ...normalizeOrderFee(fee, currency),
+    amount: Number(fee.amount || 0)
+  })).filter((fee) => fee.name);
 }
 
 async function attachTransportCustomerFeatureFlagsToOrders(orders = []) {
@@ -11100,10 +11100,12 @@ async function hydrateOrderRowsForApi(orders = [], options = {}) {
     loadCustomerSpecialCustomerMap(),
     loadTransportCustomerFeatureMap()
   ]);
-  const feesByOrderNo = new Map(feeRows.map((row) => [String(row.no || "").trim(), row.fees || []]));
+  const feesByOrderNo = new Map(feeRows.map((row) => [String(row.no || "").trim(), row]));
   const rows = dispatchRows.map((row) => ({
     ...row,
-    fees: feesByOrderNo.get(String(row.no || "").trim()) || []
+    fees: feesByOrderNo.get(String(row.no || "").trim())?.fees || [],
+    feesLoaded: true,
+    feesVersion: feesByOrderNo.get(String(row.no || "").trim())?.feesVersion
   }));
   return rows.map((row) => {
     const customerShortName = shortNameFromMap(row.customerId, customerShortNames)
@@ -14068,6 +14070,20 @@ async function saveOrderFees(orderNo, fees, fallbackCurrency) {
   }
 }
 
+app.get("/api/orders/:no", async (req, res) => {
+  const row = await db.prepare("SELECT * FROM orders WHERE no = ? AND deleted_at IS NULL").get(String(req.params.no || "").trim());
+  if (!row) {
+    res.status(404).json({ message: "订单不存在或已删除" });
+    return;
+  }
+  const specialLookup = await loadSpecialCustomerOrderLookup();
+  if (!(await assertOrderVisibleForAccount(row, req, specialLookup))) {
+    res.status(403).json({ message: "无权查看该订单" });
+    return;
+  }
+  res.json((await hydrateOrderRowsForApi([mapOrder(row)]))[0]);
+});
+
 app.patch("/api/orders/:no", async (req, res) => {
   const no = String(req.params.no || "").trim();
   const existing = await db.prepare("SELECT * FROM orders WHERE no = ? AND deleted_at IS NULL").get(no);
@@ -14091,7 +14107,7 @@ app.patch("/api/orders/:no", async (req, res) => {
   const updateBody = mergeUnchangedOrderAssignmentFields(req.body, existing, currentDispatchAssignment);
   const item = await readOrderPayload(updateBody, existing);
   item.no = no;
-  item.fees = item.fees || (await hydrateOrderFees([mapOrder(existing)]))[0].fees;
+  const writesFees = Array.isArray(req.body.fees);
   if (!(await resolveOrderCustomer(item))) {
     res.status(400).json({ message: "请选择有效客户" });
     return;
@@ -14101,23 +14117,62 @@ app.patch("/api/orders/:no", async (req, res) => {
     return;
   }
 
-  if (item.fees.length > 0) {
-    Object.assign(item, calculateOrderReceivables(item.fees, item.currency));
-  }
-
+  let savedFeesState;
   const transaction = db.transaction(async () => {
     await lockOrderDispatchSync();
+    // Read and compare under the same lock as replacement. Partial order edits
+    // must never rewrite fees copied before another user's save completed.
+    const currentOrder = await db.prepare("SELECT * FROM orders WHERE no = ? AND deleted_at IS NULL").get(no);
+    if (!currentOrder || currentOrder.status === "已审核") {
+      const error = new Error("订单状态已变化，本次未保存。请刷新后重新打开订单");
+      error.statusCode = 409;
+      throw error;
+    }
+    const currentFees = (await hydrateOrderFees([mapOrder(existing)]))[0];
+    if (writesFees && (!req.body.feesVersion || req.body.feesVersion !== currentFees.feesVersion)) {
+      const error = new Error(req.body.feesVersion
+        ? "订单费用已被其他操作更新，本次未保存。请保留当前录入内容，重新打开订单核对后再保存"
+        : "订单费用未完整加载，本次未保存。请刷新页面并重新打开订单后再保存");
+      error.statusCode = 409;
+      throw error;
+    }
+    item.fees = writesFees ? item.fees : currentFees.fees;
+    if (writesFees) {
+      Object.assign(item, calculateOrderReceivables(item.fees, item.currency));
+    } else {
+      // A non-fee edit must preserve historical totals, including amount-only
+      // fees and legacy orders without fee rows. Ignore stale client totals.
+      item.receivableHKD = Number(currentOrder.receivable_hkd || 0);
+      item.receivableRMB = Number(currentOrder.receivable_rmb || 0);
+    }
     await updateOrderRow(no, item, { existing: mapOrder(existing) });
-    await saveOrderFees(no, item.fees, item.currency);
+    if (writesFees) {
+      await saveOrderFees(no, item.fees, item.currency);
+      savedFeesState = (await hydrateOrderFees([mapOrder(currentOrder)]))[0];
+      const before = orderFeesAuditSnapshot(currentFees.fees, existing.currency);
+      const after = orderFeesAuditSnapshot(savedFeesState.fees, item.currency);
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        await writeAudit("update_fees", "order", no, JSON.stringify({ before, after }));
+      }
+    }
     const dispatchStatus = ORDER_STATUS_TO_DISPATCH_STATUS[item.status] || "";
     if (dispatchStatus) {
       await syncDispatchPlanRowsStatusForOrder(item, dispatchStatus);
     }
     await syncDispatchPlanRowsAssignmentFromOrder(item);
     await syncDispatchPlanRowsRemarkFromOrder(item);
+    if (!writesFees) savedFeesState = currentFees;
   });
 
-  await transaction();
+  try {
+    await transaction();
+  } catch (error) {
+    if (error?.statusCode === 409) {
+      res.status(409).json({ message: error.message });
+      return;
+    }
+    throw error;
+  }
   await writeAudit(
     "update",
     "order",
@@ -14138,7 +14193,10 @@ app.patch("/api/orders/:no", async (req, res) => {
     ], { entityLabel: "订单" })
   );
   const updated = await db.prepare("SELECT * FROM orders WHERE no = ?").get(no);
-  res.json((await hydrateOrderRowsForApi([mapOrder(updated)]))[0]);
+  const response = (await hydrateOrderRowsForApi([mapOrder(updated)]))[0];
+  // Keep the returned version tied to this save even if another save commits
+  // while the remaining order display fields are being hydrated.
+  res.json({ ...response, fees: savedFeesState.fees, feesLoaded: true, feesVersion: savedFeesState.feesVersion });
 });
 
 app.patch("/api/orders/:no/status", async (req, res) => {

@@ -4,6 +4,10 @@ export function listOrders(query = "") {
   return apiFetchList(`/orders${query}`);
 }
 
+export function getOrder(orderNo) {
+  return apiFetch(`/orders/${encodeURIComponent(orderNo)}`);
+}
+
 export function createOrder(payload) {
   return apiFetch("/orders", {
     method: "POST",
