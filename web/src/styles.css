@@ -7605,6 +7605,8 @@ small.vehicle-repair-record-meta {
 
 .boss-page > .section-head,
 .boss-page > .finance-filter-bar,
+.boss-page > .boss-unreceived-tabs,
+.boss-page > .boss-unreceived-search-row,
 .boss-page > .finance-summary-grid,
 .boss-page > .finance-insight-grid,
 .boss-page > .boss-unreceived-grid,
@@ -7643,6 +7645,14 @@ small.vehicle-repair-record-meta {
 .boss-unreceived-tabs button.active span {
   background: var(--blue-soft);
   color: var(--blue);
+}
+
+.boss-unreceived-search-row {
+  margin: 10px 0 0;
+}
+
+.boss-unreceived-search-field {
+  max-width: 720px;
 }
 
 .boss-page .boss-unreceived-section {

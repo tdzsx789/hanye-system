@@ -1763,6 +1763,7 @@ const bossVehicleExchangeRateInputMonth = ref(currentPeriodMonthKey());
 const bossVehicleExchangeRateSaving = ref(false);
 const bossDashboardDetailType = ref("");
 const bossUnreceivedActiveCategory = ref("customer");
+const bossUnreceivedSearchKeyword = ref("");
 const bossUnreceivedNotes = reactive(loadStoredJson(BOSS_UNRECEIVED_NOTES_KEY, {}));
 const monthlyExchangeRateDrafts = reactive({});
 const bossCompanyExpenseSaving = ref(false);
@@ -9027,6 +9028,10 @@ function isChargedOrder(order = {}) {
   return Boolean(String(order?.chargedAt || "").trim());
 }
 
+function chargedOrderCount(orders = []) {
+  return (Array.isArray(orders) ? orders : []).filter((order) => isChargedOrder(order)).length;
+}
+
 function customerStatementOrderIncludedInTotals(order = {}) {
   return !isChargedOrder(order);
 }
@@ -14827,7 +14832,10 @@ function buildBossUnreceivedCustomerRows(filterKey = bossPeriodFilter.value) {
         const periodMonth = statementRecordMonthlyKey(record) || inputMonthKey(latestOrder.date) || currentPeriodMonthKey();
         const equivalentRMB = bossCompanyRmbEquivalent(amount.hkd, amount.rmb, periodMonth);
         const equivalentHKD = bossCompanyHkdEquivalent(amount.hkd, amount.rmb, periodMonth);
-        const chargedCount = Math.max(0, sourceOrders.length - sourceCount);
+        // Snapshot/order-count differences can come from newly added orders,
+        // deduplication, or other scope changes. Count only orders carrying
+        // chargedAt, matching the predicate used to exclude them from totals.
+        const chargedCount = chargedOrderCount(sourceOrders);
         const settlementCurrency = statementCustomerSettlementCurrencyForFilter(
           { customer: entityName, customerId: customer?.id || "" },
           periodMonth
@@ -14976,6 +14984,7 @@ function buildBossUnreceivedSupplierRows(filterKey = bossPeriodFilter.value) {
           )[0] || {};
         const periodMonth = statementRecordMonthlyKey(record) || inputMonthKey(latestOrder.date) || currentPeriodMonthKey();
         const equivalentRMB = bossCompanyRmbEquivalent(amount.hkd, amount.rmb, periodMonth);
+        const chargedCount = chargedOrderCount(sourceOrders);
         return {
           key: `supplier|${entityName}|${start || ""}|${end || ""}`,
           typeLabel: "供应商对账单",
@@ -15000,12 +15009,14 @@ function buildBossUnreceivedSupplierRows(filterKey = bossPeriodFilter.value) {
           paymentStatus: "未付款",
           statementStatus: statementRecordStatus(record),
           latestRecord: bossUnreceivedLatestRecordLabel(latestOrder, record),
-          note: snapshot
-            ? bossUnreceivedSnapshotNote("supplier", sourceOrders.length)
-            : (sourceOrders.length > sourceCount ? `按月对账单实时汇总，已收费剔除 ${sourceOrders.length - sourceCount} 单` : "按月对账单实时汇总"),
+          note: chargedCount
+            ? `按月对账单实时汇总，已收费剔除 ${chargedCount} 单`
+            : snapshot
+              ? bossUnreceivedSnapshotNote("supplier", sourceOrders.length)
+              : "按月对账单实时汇总",
           recordCountLabel: `${sourceCount} 单`,
           sourceCount: sourceOrders.length,
-          chargedCount: snapshot ? 0 : Math.max(0, sourceOrders.length - sourceCount),
+          chargedCount,
           downloadedAt: record.downloadedAt || "",
           paymentDate: record.paymentDate || "",
           sourceRecord: record
@@ -15029,10 +15040,52 @@ const bossUnreceivedAllCustomerRows = computed(() => buildBossUnreceivedCustomer
 const bossUnreceivedAllCustomsRows = computed(() => buildBossUnreceivedCustomsRows(BOSS_UNRECEIVED_ALL_FILTER));
 const bossUnreceivedAllSupplierRows = computed(() => buildBossUnreceivedSupplierRows(BOSS_UNRECEIVED_ALL_FILTER));
 
+function normalizedBossUnreceivedSearchText(value = "") {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[年月]/g, "-")
+    .replace(/日/g, "")
+    .replace(/[/.]/g, "-")
+    .replace(/\s+/g, "")
+    .replace(/^-+|-+$/g, "");
+}
+
+function bossUnreceivedSearchValues(row = {}) {
+  return [
+    row.name,
+    row.fullName,
+    row.periodLabel,
+    row.periodMonth,
+    row.latestRecord,
+    row.note,
+    bossUnreceivedRowNoteValue(row),
+    row.paymentStatus,
+    row.statementStatus,
+    row.typeLabel,
+    row.currencyLabel,
+    row.exchangeRate,
+    row.countLabel,
+    row.recordCountLabel
+  ];
+}
+
+function bossUnreceivedRowMatchesSearch(row = {}, keyword = bossUnreceivedSearchKeyword.value) {
+  const normalizedKeyword = normalizedBossUnreceivedSearchText(keyword);
+  if (!normalizedKeyword) return true;
+  return bossUnreceivedSearchValues(row).some((value) =>
+    normalizedBossUnreceivedSearchText(value).includes(normalizedKeyword)
+  );
+}
+
+function filterBossUnreceivedRows(rows = []) {
+  return rows.filter((row) => bossUnreceivedRowMatchesSearch(row));
+}
+
 function bossUnreceivedRowsByCategory(category = bossUnreceivedActiveCategory.value) {
-  if (category === "customs") return bossUnreceivedAllCustomsRows.value;
-  if (category === "supplier") return bossUnreceivedAllSupplierRows.value;
-  return bossUnreceivedAllCustomerRows.value;
+  if (category === "customs") return filterBossUnreceivedRows(bossUnreceivedAllCustomsRows.value);
+  if (category === "supplier") return filterBossUnreceivedRows(bossUnreceivedAllSupplierRows.value);
+  return filterBossUnreceivedRows(bossUnreceivedAllCustomerRows.value);
 }
 
 function bossUnreceivedRowKey(row = {}) {
@@ -15084,9 +15137,9 @@ function bossUnreceivedSummaryForRows(rows = []) {
 }
 
 const bossUnreceivedCategorySummaries = computed(() => ({
-  customer: bossUnreceivedSummaryForRows(bossUnreceivedAllCustomerRows.value),
-  customs: bossUnreceivedSummaryForRows(bossUnreceivedAllCustomsRows.value),
-  supplier: bossUnreceivedSummaryForRows(bossUnreceivedAllSupplierRows.value)
+  customer: bossUnreceivedSummaryForRows(filterBossUnreceivedRows(bossUnreceivedAllCustomerRows.value)),
+  customs: bossUnreceivedSummaryForRows(filterBossUnreceivedRows(bossUnreceivedAllCustomsRows.value)),
+  supplier: bossUnreceivedSummaryForRows(filterBossUnreceivedRows(bossUnreceivedAllSupplierRows.value))
 }));
 
 const activeBossUnreceivedRows = computed(() => bossUnreceivedRowsByCategory());
@@ -39951,6 +40004,25 @@ function orderDetailFeeRows(order = {}) {
             {{ option.label }}
             <span>{{ bossUnreceivedCategorySummaries[option.key]?.rowCount || 0 }}</span>
           </button>
+        </div>
+        <div class="customs-business-search-row boss-unreceived-search-row">
+          <label class="customs-business-search-field boss-unreceived-search-field">
+            <IconSvg name="search" />
+            <input
+              v-model.trim="bossUnreceivedSearchKeyword"
+              type="search"
+              placeholder="搜索客户 / 供应商 / 账期 / 状态 / 备注"
+              aria-label="搜索未收未付"
+            />
+            <button
+              v-if="bossUnreceivedSearchKeyword"
+              type="button"
+              class="customs-business-search-clear"
+              aria-label="清空搜索"
+              @click="bossUnreceivedSearchKeyword = ''"
+            >x</button>
+          </label>
+          <span v-if="bossUnreceivedSearchKeyword" class="finance-period-chip">已筛选 {{ activeBossUnreceivedRows.length }} 条</span>
         </div>
         <div class="finance-summary-grid boss-unreceived-summary-grid">
           <div class="finance-summary-card">
