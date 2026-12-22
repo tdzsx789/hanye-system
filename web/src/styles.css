@@ -3742,10 +3742,12 @@ select {
 
 .vehicle-annual-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   align-self: start;
   width: fit-content;
   max-width: 100%;
+  gap: 3px;
   padding: 3px;
   border: 1px solid #dbe5f2;
   border-radius: 9px;
@@ -3753,15 +3755,18 @@ select {
 }
 
 .vehicle-annual-tabs button {
+  flex: 0 1 auto;
   min-width: 88px;
   min-height: 32px;
-  padding: 0 18px;
+  padding: 5px 12px;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: #64748b;
   font-size: 13px;
   font-weight: 800;
+  line-height: 1.3;
+  white-space: normal;
   cursor: pointer;
 }
 
@@ -3942,7 +3947,32 @@ select {
 
 .vehicle-expense-table.is-annual-plate-head th:nth-child(7),
 .vehicle-expense-table.is-annual-plate-head td:nth-child(7) {
+  width: 110px;
+}
+
+.vehicle-expense-table.is-annual-plate-head th:nth-child(8),
+.vehicle-expense-table.is-annual-plate-head td:nth-child(8) {
   width: auto;
+}
+
+.vehicle-expense-table.is-annual:not(.is-annual-plate-head) th:nth-child(8),
+.vehicle-expense-table.is-annual:not(.is-annual-plate-head) td:nth-child(8),
+.vehicle-expense-table.is-annual-plate-head th:nth-child(8),
+.vehicle-expense-table.is-annual-plate-head td:nth-child(8) {
+  min-width: 180px;
+}
+
+.vehicle-expense-table.is-annual-plate-head th:nth-child(9),
+.vehicle-expense-table.is-annual-plate-head td:nth-child(9) {
+  width: 84px;
+}
+
+.vehicle-expense-table.is-annual td.vehicle-expense-note-cell {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.4;
 }
 
 .vehicle-expense-table td {

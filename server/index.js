@@ -71,8 +71,20 @@ const CUSTOMS_BUSINESS_CREATE_LOCK_NAMESPACE = 524463;
 const CUSTOMS_BUSINESS_DUPLICATE_WINDOW_SECONDS = 60;
 const AUTH_SECRET = process.env.HANYE_AUTH_SECRET || process.env.AUTH_SECRET || "hanye-system-local-dev-secret";
 const VEHICLE_EXPENSE_TYPES = new Set(["fuel", "repair", "annual", "other"]);
-const VEHICLE_ANNUAL_EXPENSE_NAMES = new Set(["大陆保险", "香港保险", "中检年审(行驶证)", "香港年审", "牌头费"]);
+const VEHICLE_ANNUAL_EXPENSE_NAMES = new Set([
+  "大陆保险",
+  "香港保险",
+  "中检年审(行驶证)",
+  "香港年审",
+  "牌头费",
+  "香港车辆牌费",
+  "香港禁区纸"
+]);
 const VEHICLE_ANNUAL_EXPENSE_MONTH_BASED_NAMES = new Set(["牌头费"]);
+const VEHICLE_ANNUAL_EXPENSE_VALIDITY_YEARS = new Map([
+  ["香港车辆牌费", 1],
+  ["香港禁区纸", 5]
+]);
 const VEHICLE_ANNUAL_EXPENSE_NAME_ALIASES = new Map([
   ["大陆保险费", "大陆保险"],
   ["香港保险费", "香港保险"],
@@ -6604,6 +6616,10 @@ function vehicleExpenseAnnualIsMonthBasedName(value = "") {
   return VEHICLE_ANNUAL_EXPENSE_MONTH_BASED_NAMES.has(normalizeVehicleAnnualExpenseName(value));
 }
 
+function vehicleExpenseAnnualValidityYears(value = "") {
+  return VEHICLE_ANNUAL_EXPENSE_VALIDITY_YEARS.get(normalizeVehicleAnnualExpenseName(value)) || 1;
+}
+
 function vehicleAnnualExpenseReminderField(name = "") {
   return VEHICLE_ANNUAL_EXPENSE_REMINDER_FIELDS.get(normalizeVehicleAnnualExpenseName(name)) || "";
 }
@@ -6790,7 +6806,7 @@ function normalizeVehicleExpensePayload(body = {}, current = null) {
       endDate = monthEndInputValue(startDate);
     } else {
       startDate = explicitStartDate || String(current?.start_date || "").trim() || `${year}-01-01`;
-      endDate = explicitEndDate || String(current?.end_date || "").trim() || addInputYears(startDate, 1);
+      endDate = explicitEndDate || String(current?.end_date || "").trim() || addInputYears(startDate, vehicleExpenseAnnualValidityYears(annualName));
     }
   }
   const startYear = Number(String(startDate || "").slice(0, 4));

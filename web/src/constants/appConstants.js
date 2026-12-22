@@ -118,8 +118,20 @@ export const VEHICLE_EXPENSE_CONFIGS = [
 ];
 export const VEHICLE_EXPENSE_CONFIG_BY_MODULE = Object.fromEntries(VEHICLE_EXPENSE_CONFIGS.map((item) => [item.moduleId, item]));
 export const VEHICLE_EXPENSE_CONFIG_BY_TYPE = Object.fromEntries(VEHICLE_EXPENSE_CONFIGS.map((item) => [item.type, item]));
-export const VEHICLE_ANNUAL_EXPENSE_NAMES = ["大陆保险", "香港保险", "中检年审(行驶证)", "香港年审", "牌头费"];
+export const VEHICLE_ANNUAL_EXPENSE_NAMES = [
+  "大陆保险",
+  "香港保险",
+  "中检年审(行驶证)",
+  "香港年审",
+  "牌头费",
+  "香港车辆牌费",
+  "香港禁区纸"
+];
 export const VEHICLE_ANNUAL_EXPENSE_MONTH_BASED_NAMES = ["牌头费"];
+export const VEHICLE_ANNUAL_EXPENSE_VALIDITY_YEARS = {
+  "香港车辆牌费": 1,
+  "香港禁区纸": 5
+};
 
 export const AUDIT_ACTION_LABELS = {
   update_fees: "修改订单费用",

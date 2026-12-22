@@ -26,6 +26,14 @@ test("customer contribution profit subtracts costs from that customer's orders",
   assert.deepEqual(lowCostCustomer, { hkd: 900, rmb: 450 });
 });
 
+test("customer contribution excludes linked customs revenue without cost records", () => {
+  assert.deepEqual(calculateCustomerContributionProfit({
+    revenue: { hkd: 1000, rmb: 500 },
+    uncostedCustomsRevenue: { rmb: 400 },
+    driverWages: { hkd: 100, rmb: 50 }
+  }), { hkd: 900, rmb: 50 });
+});
+
 test("company net profit subtracts company expenses after operating profit", () => {
   assert.deepEqual(calculateCompanyNetProfit({
     transportProfit: { hkd: 1000, rmb: 100 },
@@ -46,7 +54,7 @@ test("transport profit subtracts driver, supplier, company-covered, and vehicle 
   }), { hkd: 50, rmb: 25 });
 });
 
-test("company net profit uses transport contribution plus uncosted customs and non-transport entries", () => {
+test("uncosted customs revenue is reported separately and excluded from company net profit", () => {
   const transportProfit = calculateTransportProfit({
     revenue: { rmb: 1000 },
     driverWages: { rmb: 200 },
@@ -56,13 +64,13 @@ test("company net profit uses transport contribution plus uncosted customs and n
   });
   const netProfit = calculateCompanyNetProfit({
     transportProfit,
-    customsProfit: { rmb: 500 },
+    uncostedCustomsRevenue: { hkd: 1000, rmb: 500 },
     otherBusinessProfit: { rmb: 40 },
     otherIncome: { rmb: 20 },
     companyExpenses: { rmb: 60 }
   });
 
-  assert.deepEqual(netProfit, { hkd: 0, rmb: 800 });
+  assert.deepEqual(netProfit, { hkd: 0, rmb: 300 });
   assert.ok(netProfit.rmb <= 1000 + 500 + 40 + 20);
 });
 

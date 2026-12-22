@@ -40,6 +40,7 @@ export function calculateTransportProfit({
 
 export function calculateCustomerContributionProfit({
   revenue = {},
+  uncostedCustomsRevenue = {},
   driverWages = {},
   supplierCosts = {},
   companyCoveredCosts = {},
@@ -47,7 +48,12 @@ export function calculateCustomerContributionProfit({
   customsProfit = {}
 } = {}) {
   return sumMoneyBreakdowns(
-    subtractMoneyBreakdowns(revenue, driverWages, supplierCosts, companyCoveredCosts),
+    subtractMoneyBreakdowns(
+      subtractMoneyBreakdowns(revenue, uncostedCustomsRevenue),
+      driverWages,
+      supplierCosts,
+      companyCoveredCosts
+    ),
     otherBusinessProfit,
     customsProfit
   );
@@ -56,10 +62,14 @@ export function calculateCustomerContributionProfit({
 export function calculateCompanyNetProfit({
   transportProfit = {},
   customsProfit = {},
+  uncostedCustomsRevenue = {},
   otherBusinessProfit = {},
   otherIncome = {},
   companyExpenses = {}
 } = {}) {
+  // Gross customs revenue is reported separately until its costs are recorded.
+  // Only pass cost-backed customs profit in customsProfit.
+  void uncostedCustomsRevenue;
   return subtractMoneyBreakdowns(
     sumMoneyBreakdowns(transportProfit, customsProfit, otherBusinessProfit, otherIncome),
     companyExpenses

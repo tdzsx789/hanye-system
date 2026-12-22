@@ -82,6 +82,7 @@ import {
   UPLOAD_MIME_BY_EXTENSION,
   VEHICLE_ANNUAL_EXPENSE_NAMES,
   VEHICLE_ANNUAL_EXPENSE_MONTH_BASED_NAMES,
+  VEHICLE_ANNUAL_EXPENSE_VALIDITY_YEARS,
   VEHICLE_DRIVER_MODULES,
   VEHICLE_EXPENSE_CONFIG_BY_MODULE,
   VEHICLE_EXPENSE_CONFIG_BY_TYPE,
@@ -4126,6 +4127,18 @@ const VEHICLE_ANNUAL_EXPENSE_TABS = [
     label: "牌头费",
     names: ["牌头费"],
     defaultName: "牌头费"
+  },
+  {
+    key: "hongKongVehicleLicense",
+    label: "香港车辆牌费（1年有效期）",
+    names: ["香港车辆牌费"],
+    defaultName: "香港车辆牌费"
+  },
+  {
+    key: "hongKongRestrictedZonePermit",
+    label: "香港禁区纸（5年有效期）",
+    names: ["香港禁区纸"],
+    defaultName: "香港禁区纸"
   }
 ];
 
@@ -4564,10 +4577,11 @@ function toggleVehicleRepairExpanded(item = {}) {
 function vehicleExpenseTableColumns() {
   if (activeVehicleExpenseConfig.value.type === "annual" && vehicleAnnualExpenseIsPlateHead()) {
     return [
-      { key: "date", label: "月份" },
+      { key: "date", label: "月份/有效期" },
       { key: "plate", label: "车牌" },
       { key: "paymentDate", label: "交费时间" },
       { key: "paymentStatus", label: "缴费状态" },
+      { key: "expiry", label: "到期提醒" },
       { key: "currency", label: "币种" },
       { key: "amount", label: "金额" },
       { key: "note", label: "备注" },
@@ -4660,7 +4674,7 @@ const visibleVehicleExpenses = computed(() => {
       vehicleExpenseExpiryText(item),
       item.currency,
       item.amount,
-      item.note
+      vehicleExpenseNoteText(item)
     ]
       .some((value) => String(value || "").toLowerCase().includes(keyword))
   );
@@ -4761,12 +4775,18 @@ function normalizeVehicleAnnualExpenseName(value = "") {
   return VEHICLE_ANNUAL_EXPENSE_NAME_ALIASES.get(text) || (VEHICLE_ANNUAL_EXPENSE_NAMES.includes(text) ? text : "大陆保险");
 }
 
+function vehicleAnnualExpenseValidityYears(value = "") {
+  return Number(VEHICLE_ANNUAL_EXPENSE_VALIDITY_YEARS[normalizeVehicleAnnualExpenseName(value)] || 1);
+}
+
 const VEHICLE_ANNUAL_EXPENSE_SORT_ORDER = new Map([
   ["大陆保险", 0],
   ["香港保险", 1],
   ["中检年审(行驶证)", 0],
   ["香港年审", 1],
-  ["牌头费", 0]
+  ["牌头费", 0],
+  ["香港车辆牌费", 0],
+  ["香港禁区纸", 0]
 ]);
 
 function compareVehicleAnnualExpenseRows(left = {}, right = {}) {
@@ -4811,9 +4831,11 @@ function vehicleExpenseAnnualIsMonthBased(item = {}) {
 
 function syncVehicleExpenseAnnualFieldsByName() {
   if (vehicleExpenseForm.type !== "annual") return;
+  const previousName = normalizeVehicleAnnualExpenseName(vehicleExpenseForm.name || "");
   vehicleExpenseForm.name = normalizeVehicleAnnualExpenseName(vehicleExpenseForm.name || "");
   const nextMonthBased = VEHICLE_ANNUAL_EXPENSE_MONTH_BASED_NAMES.includes(vehicleExpenseForm.name);
-  if (vehicleExpenseForm.annualMonthBased === nextMonthBased) return;
+  const nameChanged = previousName !== vehicleExpenseForm.name;
+  if (vehicleExpenseForm.annualMonthBased === nextMonthBased && !nameChanged) return;
   vehicleExpenseForm.annualMonthBased = nextMonthBased;
   if (nextMonthBased) {
     const monthKey = inputMonthKey(vehicleExpenseForm.date || vehicleExpenseForm.startDate || vehicleExpenseForm.endDate || currentPeriodMonthKey()) || currentPeriodMonthKey();
@@ -4825,7 +4847,7 @@ function syncVehicleExpenseAnnualFieldsByName() {
       ? String(vehicleExpenseForm.startDate || "").trim().slice(0, 10)
       : monthStartInputValue(vehicleExpenseForm.date || currentPeriodMonthKey()) || todayInputValue();
     vehicleExpenseForm.startDate = baseDate;
-    vehicleExpenseForm.endDate = addInputYears(baseDate, 1);
+    vehicleExpenseForm.endDate = addInputYears(baseDate, vehicleAnnualExpenseValidityYears(vehicleExpenseForm.name));
     vehicleExpenseForm.date = baseDate;
   }
 }
@@ -4860,7 +4882,7 @@ function vehicleExpenseAnnualEndDate(item = {}) {
     const monthEnd = monthEndInputValue(String(item.date || item.startDate || item.start_date || ""));
     if (monthEnd) return monthEnd;
   }
-  if (startDate) return addInputYears(startDate, 1);
+  if (startDate) return addInputYears(startDate, vehicleAnnualExpenseValidityYears(item.name || ""));
   const year = Number(item.year || String(startDate).slice(0, 4));
   return Number.isFinite(year) && year > 0 ? `${year}-12-31` : "";
 }
@@ -4875,12 +4897,24 @@ function vehicleExpensePaymentDateText(item = {}) {
   return paymentDate ? inputDateLabel(paymentDate) : "待补";
 }
 
+function vehicleExpenseNoteText(item = {}) {
+  return String(item.note ?? item.remark ?? "").trim();
+}
+
 function vehicleExpensePaymentStatus(item = {}) {
   return String(item.paymentDate || item.payment_date || "").trim() ? "已交费" : "未交费";
 }
 
 function vehicleExpensePaymentStatusClass(item = {}) {
   return vehicleExpensePaymentStatus(item) === "已交费" ? "is-paid" : "is-unpaid";
+}
+
+function vehicleExpenseAnnualRangeHint(name = vehicleExpenseForm.name) {
+  if (VEHICLE_ANNUAL_EXPENSE_MONTH_BASED_NAMES.includes(normalizeVehicleAnnualExpenseName(name))) {
+    return "牌头费按月份记录，示例：9月3日交8月份牌头费。交费时间可后补。";
+  }
+  const years = vehicleAnnualExpenseValidityYears(name);
+  return `按证件实际起止日期填写（默认${years}年有效期），到期前 30 天会自动提示。交费时间可后补。`;
 }
 
 function vehicleExpenseDateText(item = {}) {
@@ -5260,6 +5294,7 @@ function vehicleRepairDraftItemHasValue(item = {}) {
 function vehicleExpensePayloadForSave() {
   const payload = {
     ...vehicleExpenseForm,
+    note: String(vehicleExpenseForm.note ?? "").trim(),
     repairItems: Array.isArray(vehicleExpenseForm.repairItems) ? vehicleExpenseForm.repairItems.map((item) => ({ ...item })) : []
   };
   if (payload.type === "repair") {
@@ -5290,7 +5325,10 @@ function vehicleExpensePayloadForSave() {
     } else {
       payload.date = String(payload.startDate || payload.date || todayInputValue()).trim().slice(0, 10);
       payload.startDate = String(payload.startDate || payload.date || "").trim().slice(0, 10);
-      payload.endDate = String(payload.endDate || addInputYears(payload.startDate || payload.date || todayInputValue(), 1)).trim().slice(0, 10);
+      payload.endDate = String(payload.endDate || addInputYears(
+        payload.startDate || payload.date || todayInputValue(),
+        vehicleAnnualExpenseValidityYears(payload.name)
+      )).trim().slice(0, 10);
       payload.year = Number(String(payload.startDate || payload.date || currentPeriodMonthKey()).slice(0, 4));
     }
   } else {
@@ -10795,6 +10833,13 @@ function vehicleExpenseOtherDateMatchesPeriod(item = {}, filterKey = periodFilte
 }
 
 function vehicleExpenseAnnualMonthMatchesPeriod(item = {}, filterKey = periodFilterValue("vehicleAnnualPlate")) {
+  if (!vehicleAnnualExpenseIsMonthBased(item)) {
+    const startDate = vehicleExpenseAnnualStartDate(item);
+    const endDate = vehicleExpenseAnnualEndDate(item);
+    const { start, end } = periodFilterBounds(filterKey);
+    if (!start && !end) return Boolean(startDate && endDate);
+    return inputDateRangeOverlapDays(startDate, endDate, start, end) > 0;
+  }
   const monthKey = inputMonthKey(vehicleExpenseAnnualStartDate(item) || item.date);
   if (!monthKey) return false;
   return vehicleExpenseOtherDateMatchesPeriod({ date: monthKey }, filterKey);
@@ -10843,7 +10888,7 @@ function periodSourceDates(scope) {
     : [item.date]);
   if (scope === "vehicleAnnualPlate") return vehicleExpenseRows.value
     .filter((item) => vehicleAnnualExpenseTabMatches(item, "plateHead"))
-    .map((item) => vehicleExpenseAnnualStartDate(item) || item.date);
+    .flatMap((item) => [vehicleExpenseAnnualStartDate(item), vehicleExpenseAnnualEndDate(item)].filter(Boolean));
   if (scope === "dispatch" || scope === "dispatchRange") return [
     ...dispatchPlanRows.value.map((item) => dispatchPlanDate(item)),
     ...orderRows.value.map((item) => item.date)
@@ -13022,10 +13067,10 @@ function vehicleExpenseBreakdownByTypeForPlate(plate, filterKey = currentPeriodM
         const annualName = String(expense.name || "").trim();
         const annualBucket = ["年审费", "大陆年审", "大陆年审费", "中检年审(行驶证)", "香港年审"].includes(annualName)
           ? breakdowns.review
-          : ["保险费", "大陆保险", "香港保险"].includes(annualName)
-            ? breakdowns.insurance
-            : annualName === "牌头费"
+          : ["牌头费", "香港车辆牌费", "香港禁区纸"].includes(annualName)
             ? breakdowns.plateHead
+            : ["保险费", "大陆保险", "香港保险"].includes(annualName)
+            ? breakdowns.insurance
             : breakdowns.insurance;
         annualBucket.hkd += amount.hkd;
         annualBucket.rmb += amount.rmb;
@@ -13052,7 +13097,7 @@ function bossVehicleExpenseHkdEquivalentByTypeForPlate(plate, filterKey = curren
           const annualName = String(expense.name || "").trim();
           const annualKey = ["年审费", "大陆年审", "大陆年审费", "中检年审(行驶证)", "香港年审"].includes(annualName)
             ? "review"
-            : annualName === "牌头费"
+            : ["牌头费", "香港车辆牌费", "香港禁区纸"].includes(annualName)
               ? "plateHead"
               : "insurance";
           breakdowns[annualKey] += equivalent;
@@ -13147,7 +13192,7 @@ function bossVehicleOrderFeeRows(order = {}) {
     .filter((fee) => !isAdvanceFee(fee))
     .filter((fee) => bossVehicleFeeName(fee) && Number(fee.amount || 0) !== 0);
   if (hasFeeRows) return fees;
-  const receivable = orderCustomerReceivableBreakdown(order);
+  const receivable = orderTransportReceivableBreakdown(order);
   const fallbackFees = [];
   if (Number(receivable.hkd || 0)) {
     fallbackFees.push({ name: "基础运费", currency: "港币", amount: Number(receivable.hkd || 0) });
@@ -14094,6 +14139,7 @@ function vehicleExpenseAmountForMonth(expense = {}, monthKey = "", filterKey = b
   const { start: filterStart, end: filterEnd } = periodFilterBounds(filterKey);
   const overlapStart = [startDate, monthStart, filterStart].filter(Boolean).sort().at(-1) || startDate;
   const overlapEnd = [endDate, monthEnd, filterEnd].filter(Boolean).sort()[0] || endDate;
+  if (overlapStart > overlapEnd) return zero;
   const overlapDays = inputDateRangeDays(overlapStart, overlapEnd);
   const totalDays = inputDateRangeDays(startDate, endDate);
   if (!overlapDays || !totalDays) return zero;
@@ -14267,6 +14313,7 @@ const bossCompanyProfitDisplayRows = computed(() => {
       }, 0);
       const customsRevenueRMBEquivalent = sumCustomsRevenueRmb(group.customsRows);
       const revenueRMBEquivalent = transportRevenueRMBEquivalent + customsRevenueRMBEquivalent + otherBusinessRevenue.income;
+      const profitBasisRevenueRMBEquivalent = transportRevenueRMBEquivalent + otherBusinessRevenue.income + otherIncomeRMB;
       const vehicleCostRMBEquivalent = bossCompanyRmbEquivalent(vehicleCost.hkd, vehicleCost.rmb, period);
       const transportProfit = calculateTransportProfit({
         revenue: transportRevenue,
@@ -14278,20 +14325,19 @@ const bossCompanyProfitDisplayRows = computed(() => {
       const transportProfitHKD = transportProfit.hkd;
       const transportProfitRMB = transportProfit.rmb;
       const transportProfitRMBEquivalent = transportRevenueRMBEquivalent - vehicleCostRMBEquivalent;
-      const customsProfitHKD = customsRevenue.hkd;
-      const customsProfitRMB = customsRevenue.rmb;
-      const customsProfitRMBEquivalent = customsRevenueRMBEquivalent;
+      const uncostedCustomsRevenueHKD = customsRevenue.hkd;
+      const uncostedCustomsRevenueRMB = customsRevenue.rmb;
       const otherBusinessProfitRMB = otherBusinessRevenue.profit;
       const netProfit = calculateCompanyNetProfit({
         transportProfit,
-        customsProfit: { hkd: customsProfitHKD, rmb: customsProfitRMB },
+        uncostedCustomsRevenue: { hkd: uncostedCustomsRevenueHKD, rmb: uncostedCustomsRevenueRMB },
         otherBusinessProfit: { rmb: otherBusinessProfitRMB },
         otherIncome: { rmb: otherIncomeRMB },
         companyExpenses: { rmb: expenseRMB }
       });
       const netProfitRMBEquivalent = calculateCompanyNetProfit({
         transportProfit: { rmb: transportProfitRMBEquivalent },
-        customsProfit: { rmb: customsProfitRMBEquivalent },
+        uncostedCustomsRevenue: { rmb: customsRevenueRMBEquivalent },
         otherBusinessProfit: { rmb: otherBusinessProfitRMB },
         otherIncome: { rmb: otherIncomeRMB },
         companyExpenses: { rmb: expenseRMB }
@@ -14311,8 +14357,8 @@ const bossCompanyProfitDisplayRows = computed(() => {
         transportProfitRMB: moneyRmbDisplay(transportProfitRMBEquivalent),
         customsRevenue: moneyPairDisplay(customsRevenue.hkd, customsRevenue.rmb),
         customsRevenueRMB: moneyRmbDisplay(customsRevenueRMBEquivalent),
-        customsProfit: moneyPairDisplay(customsProfitHKD, customsProfitRMB),
-        customsProfitRMB: moneyRmbDisplay(customsProfitRMBEquivalent),
+        uncostedCustomsRevenue: moneyPairDisplay(uncostedCustomsRevenueHKD, uncostedCustomsRevenueRMB),
+        uncostedCustomsRevenueRMB: moneyRmbDisplay(customsRevenueRMBEquivalent),
         otherBusinessIncome: otherBusinessRevenue.income ? moneyRmbDisplay(otherBusinessRevenue.income) : "-",
         otherBusinessCost: otherBusinessRevenue.cost ? moneyRmbDisplay(otherBusinessRevenue.cost) : "-",
         otherBusinessProfit: otherBusinessProfitRMB ? moneyRmbDisplay(otherBusinessProfitRMB) : "-",
@@ -14336,12 +14382,11 @@ const bossCompanyProfitDisplayRows = computed(() => {
           return sum + Number(supplier.missingCostCount || 0) + Number(orderDriverPayBreakdown(order).missingCostCount || 0);
         }, 0),
         uncostedCustomsCount: group.customsRows.length,
-        uncostedCustomsRevenue: customsRevenueRMBEquivalent,
         otherIncome: otherIncomeRMB ? moneyRmbDisplay(otherIncomeRMB) : "-",
         expenses: expenseRMB ? moneyRmbDisplay(expenseRMB) : "-",
         netProfit: moneyPairDisplay(netProfitHKD, netProfitRMB),
         netProfitRMBDisplay: moneyRmbDisplay(netProfitRMBEquivalent),
-        margin: bossCompanyProfitMarginText(netProfitRMBEquivalent, revenueRMBEquivalent + otherIncomeRMB),
+        margin: bossCompanyProfitMarginText(netProfitRMBEquivalent, profitBasisRevenueRMBEquivalent),
         transportHKD: transportRevenue.hkd,
         transportRMB: transportRevenue.rmb,
         transportRevenueRMBEquivalent,
@@ -14351,15 +14396,16 @@ const bossCompanyProfitDisplayRows = computed(() => {
         customsHKD: customsRevenue.hkd,
         customsRMB: customsRevenue.rmb,
         customsRevenueRMBEquivalent,
-        customsProfitHKD,
-        customsProfitRMB,
-        customsProfitRMBEquivalent,
+        uncostedCustomsRevenueHKD,
+        uncostedCustomsRevenueRMB,
+        uncostedCustomsRevenueRMBEquivalent: customsRevenueRMBEquivalent,
         otherBusinessIncomeRMB: otherBusinessRevenue.income,
         otherBusinessCostRMB: otherBusinessRevenue.cost,
         otherBusinessProfitRMB,
         revenueHKD: revenue.hkd,
         revenueRMB: revenue.rmb,
         revenueRMBEquivalent,
+        profitBasisRevenueRMBEquivalent,
         vehicleCostHKD: vehicleCost.hkd,
         vehicleCostRMBRaw: vehicleCost.rmb,
         vehicleCostRMBEquivalent,
@@ -14388,8 +14434,8 @@ const bossCompanyProfitSummary = computed(() => {
     transportProfitRMB: sum.transportProfitRMB + row.transportProfitRMB,
     customsHKD: sum.customsHKD + row.customsHKD,
     customsRMB: sum.customsRMB + row.customsRMB,
-    customsProfitHKD: sum.customsProfitHKD + row.customsProfitHKD,
-    customsProfitRMB: sum.customsProfitRMB + row.customsProfitRMB,
+    uncostedCustomsRevenueHKD: sum.uncostedCustomsRevenueHKD + row.uncostedCustomsRevenueHKD,
+    uncostedCustomsRevenueRMB: sum.uncostedCustomsRevenueRMB + row.uncostedCustomsRevenueRMB,
     otherBusinessIncomeRMB: sum.otherBusinessIncomeRMB + row.otherBusinessIncomeRMB,
     otherBusinessCostRMB: sum.otherBusinessCostRMB + row.otherBusinessCostRMB,
     otherBusinessProfitRMB: sum.otherBusinessProfitRMB + row.otherBusinessProfitRMB,
@@ -14400,8 +14446,9 @@ const bossCompanyProfitSummary = computed(() => {
     transportRevenueRMBEquivalent: sum.transportRevenueRMBEquivalent + row.transportRevenueRMBEquivalent,
     transportProfitRMBEquivalent: sum.transportProfitRMBEquivalent + row.transportProfitRMBEquivalent,
     customsRevenueRMBEquivalent: sum.customsRevenueRMBEquivalent + row.customsRevenueRMBEquivalent,
-    customsProfitRMBEquivalent: sum.customsProfitRMBEquivalent + row.customsProfitRMBEquivalent,
+    uncostedCustomsRevenueRMBEquivalent: sum.uncostedCustomsRevenueRMBEquivalent + row.uncostedCustomsRevenueRMBEquivalent,
     revenueRMBEquivalent: sum.revenueRMBEquivalent + row.revenueRMBEquivalent,
+    profitBasisRevenueRMBEquivalent: sum.profitBasisRevenueRMBEquivalent + row.profitBasisRevenueRMBEquivalent,
     vehicleCostRMBEquivalent: sum.vehicleCostRMBEquivalent + row.vehicleCostRMBEquivalent,
     driverWageCostRMBEquivalent: sum.driverWageCostRMBEquivalent + row.driverWageCostRMBEquivalent,
     supplierCostRMBEquivalent: sum.supplierCostRMBEquivalent + row.supplierCostRMBEquivalent,
@@ -14414,7 +14461,6 @@ const bossCompanyProfitSummary = computed(() => {
     expenseRMB: sum.expenseRMB + row.expenseRMB,
     missingCostCount: sum.missingCostCount + row.missingCostCount,
     uncostedCustomsCount: sum.uncostedCustomsCount + row.uncostedCustomsCount,
-    uncostedCustomsRevenueRMBEquivalent: sum.uncostedCustomsRevenueRMBEquivalent + row.uncostedCustomsRevenue,
     netProfitRMBEquivalent: sum.netProfitRMBEquivalent + row.netProfitRMBEquivalent
   }), {
     transportHKD: 0,
@@ -14423,8 +14469,8 @@ const bossCompanyProfitSummary = computed(() => {
     transportProfitRMB: 0,
     customsHKD: 0,
     customsRMB: 0,
-    customsProfitHKD: 0,
-    customsProfitRMB: 0,
+    uncostedCustomsRevenueHKD: 0,
+    uncostedCustomsRevenueRMB: 0,
     otherBusinessIncomeRMB: 0,
     otherBusinessCostRMB: 0,
     otherBusinessProfitRMB: 0,
@@ -14435,8 +14481,9 @@ const bossCompanyProfitSummary = computed(() => {
     transportRevenueRMBEquivalent: 0,
     transportProfitRMBEquivalent: 0,
     customsRevenueRMBEquivalent: 0,
-    customsProfitRMBEquivalent: 0,
+    uncostedCustomsRevenueRMBEquivalent: 0,
     revenueRMBEquivalent: 0,
+    profitBasisRevenueRMBEquivalent: 0,
     vehicleCostRMBEquivalent: 0,
     driverWageCostRMBEquivalent: 0,
     supplierCostRMBEquivalent: 0,
@@ -14449,7 +14496,6 @@ const bossCompanyProfitSummary = computed(() => {
     expenseRMB: 0,
     missingCostCount: 0,
     uncostedCustomsCount: 0,
-    uncostedCustomsRevenueRMBEquivalent: 0,
     netProfitRMBEquivalent: 0
   });
   const invalidNegativeCostCount = bossCompanyExpenseRows.value.filter((row) =>
@@ -14467,8 +14513,8 @@ const bossCompanyProfitSummary = computed(() => {
     transportProfitRMB: moneyRmbDisplay(summary.transportProfitRMBEquivalent),
     customsRevenue: moneyPairDisplay(summary.customsHKD, summary.customsRMB),
     customsRevenueRMB: moneyRmbDisplay(summary.customsRevenueRMBEquivalent),
-    customsProfit: moneyPairDisplay(summary.customsProfitHKD, summary.customsProfitRMB),
-    customsProfitRMB: moneyRmbDisplay(summary.customsProfitRMBEquivalent),
+    uncostedCustomsRevenue: moneyPairDisplay(summary.uncostedCustomsRevenueHKD, summary.uncostedCustomsRevenueRMB),
+    uncostedCustomsRevenueRMB: moneyRmbDisplay(summary.uncostedCustomsRevenueRMBEquivalent),
     otherBusinessIncomeRMB: moneyRmbDisplay(summary.otherBusinessIncomeRMB),
     otherBusinessCostRMB: moneyRmbDisplay(summary.otherBusinessCostRMB),
     otherBusinessProfitRMB: moneyRmbDisplay(summary.otherBusinessProfitRMB),
@@ -14488,16 +14534,15 @@ const bossCompanyProfitSummary = computed(() => {
     netProfitRMB: moneyRmbDisplay(summary.netProfitRMBEquivalent),
     revenueRMBEquivalent: summary.revenueRMBEquivalent,
     transportProfitRMBEquivalent: summary.transportProfitRMBEquivalent,
-    customsProfitRMBEquivalent: summary.customsProfitRMBEquivalent,
+    profitBasisRevenueRMBEquivalent: summary.profitBasisRevenueRMBEquivalent,
     otherBusinessProfitRMBValue: summary.otherBusinessProfitRMB,
     otherIncomeRMBValue: summary.otherIncomeRMB,
     expenseRMB: summary.expenseRMB,
     missingCostCount: summary.missingCostCount,
     uncostedCustomsCount: summary.uncostedCustomsCount,
-    uncostedCustomsRevenueRMBEquivalent: summary.uncostedCustomsRevenueRMBEquivalent,
     invalidNegativeCostCount,
     netProfitRMBEquivalent: summary.netProfitRMBEquivalent,
-    margin: bossCompanyProfitMarginText(summary.netProfitRMBEquivalent, summary.revenueRMBEquivalent + summary.otherIncomeRMB)
+    margin: bossCompanyProfitMarginText(summary.netProfitRMBEquivalent, summary.profitBasisRevenueRMBEquivalent)
   };
 });
 
@@ -14514,6 +14559,7 @@ const bossCustomerProfitDisplayRows = computed(() => {
       otherBusinessCount: 0,
       revenueHKD: 0,
       revenueRMB: 0,
+      uncostedCustomsRevenueRMB: 0,
       driverCostHKD: 0,
       driverCostRMB: 0,
       supplierCostHKD: 0,
@@ -14533,6 +14579,8 @@ const bossCustomerProfitDisplayRows = computed(() => {
   bossOrderRows.value.forEach((order) => {
     const row = ensureCustomerGroup(order.customer, order.customerId || order.customer_id);
     const revenue = orderCustomerReceivableBreakdown(order);
+    const contributionRevenue = orderTransportReceivableBreakdown(order);
+    const uncostedCustomsRevenueRMB = orderLinkedCustomsBusinessAmount(order);
     const driverCost = orderDriverPayBreakdown(order);
     const supplierCost = supplierOrderPayableBreakdown(order);
     const companyCost = companyCoveredOrderCostBreakdown(order);
@@ -14549,7 +14597,8 @@ const bossCustomerProfitDisplayRows = computed(() => {
     row.supplierCostRMB += supplierCost.payableRMB;
     row.companyCoveredCostHKD += companyCost.hkd;
     row.companyCoveredCostRMB += companyCost.rmb;
-    row.revenueRMBEquivalent += bossCompanyRmbEquivalent(revenue.hkd, revenue.rmb, periodMonth);
+    row.revenueRMBEquivalent += bossCompanyRmbEquivalent(contributionRevenue.hkd, contributionRevenue.rmb, periodMonth);
+    row.uncostedCustomsRevenueRMB += uncostedCustomsRevenueRMB;
     row.directCostRMBEquivalent += bossCompanyRmbEquivalent(
       driverCost.hkd + supplierCost.payableHKD + companyCost.hkd,
       driverCost.rmb + supplierCost.payableRMB + companyCost.rmb,
@@ -14570,6 +14619,7 @@ const bossCustomerProfitDisplayRows = computed(() => {
     .map((row) => {
       const profit = calculateCustomerContributionProfit({
         revenue: { hkd: row.revenueHKD, rmb: row.revenueRMB },
+        uncostedCustomsRevenue: { rmb: row.uncostedCustomsRevenueRMB },
         driverWages: { hkd: row.driverCostHKD, rmb: row.driverCostRMB },
         supplierCosts: { hkd: row.supplierCostHKD, rmb: row.supplierCostRMB },
         companyCoveredCosts: { hkd: row.companyCoveredCostHKD, rmb: row.companyCoveredCostRMB },
@@ -15232,11 +15282,11 @@ const bossDashboardDetailSummaryCards = computed(() => {
   }
   return [
     { label: "运输利润", value: bossCompanyProfitSummary.value.transportProfitRMB, note: `运输订单 ${bossDashboardTransportRevenueRows.value.length} 单` },
-    { label: "报关收入（未扣成本）", value: bossCompanyProfitSummary.value.customsProfitRMB, note: `报关业务 ${bossDashboardCustomsRevenueRows.value.length} 条，暂无成本字段` },
+    { label: "报关收入（未计入净利润）", value: bossCompanyProfitSummary.value.uncostedCustomsRevenueRMB, note: `报关业务 ${bossDashboardCustomsRevenueRows.value.length} 条，暂无成本字段` },
     { label: "其他业务利润", value: bossCompanyProfitSummary.value.otherBusinessProfitRMB, note: `其他业务 ${bossDashboardOtherBusinessRows.value.length} 条` },
     { label: "其他收入", value: bossCompanyProfitSummary.value.otherIncomeRMB, note: `收入记录 ${bossDashboardOtherIncomeRows.value.length} 条` },
     { label: "公司级支出", value: bossCompanyProfitSummary.value.expensesRMB, note: `支出记录 ${bossDashboardExpenseRows.value.length} 条` },
-    { label: "净利润", value: bossCompanyProfitSummary.value.netProfitRMB, note: `未匹配成本 ${bossCompanyProfitSummary.value.missingCostCount} 项；报关收入尚未扣成本` }
+    { label: "净利润", value: bossCompanyProfitSummary.value.netProfitRMB, note: `未匹配成本 ${bossCompanyProfitSummary.value.missingCostCount} 项；无成本记录的报关收入不计入` }
   ];
 });
 
@@ -22612,8 +22662,46 @@ const allVisibleFreightGroupsSelected = computed(() =>
   visibleFreightRateGroups.value.every((group) => selectedFreightGroupKeys.value.includes(group.key))
 );
 
+function customerRecentOrderDateKey(value = "") {
+  const text = String(value || "").trim();
+  return text ? `customer::${text}` : "";
+}
+
+// The customer list renders this value once per row and also calls it while
+// filtering by keyword. Scanning and sorting every order for every customer
+// made the page do O(customers * orders * log(orders)) work on each render.
+// Build the latest date index once when the order collection changes instead.
+const customerRecentOrderDateByKey = computed(() => {
+  const latest = new Map();
+  orderRows.value.forEach((order) => {
+    const date = String(order?.date || "").trim();
+    if (!date) return;
+    [order?.customerId, order?.customer]
+      .map(customerRecentOrderDateKey)
+      .filter(Boolean)
+      .forEach((key) => {
+        const current = latest.get(key);
+        if (!current || date > current) latest.set(key, date);
+      });
+  });
+  return latest;
+});
+
 function partnerRecentOrderDate(partner) {
   if (!partner) return "-";
+  if (partner.type === "客户") {
+    const recentDate = [partner.id, partner.name, partner.shortName, partner.short_name]
+      .map(customerRecentOrderDateKey)
+      .filter(Boolean)
+      .map((key) => customerRecentOrderDateByKey.value.get(key) || "")
+      .filter(Boolean)
+      .sort((left, right) => right.localeCompare(left))[0];
+    return recentDate || partner.recentOrder || "-";
+  }
+
+  // Supplier matching includes fee assignment aliases, so keep the existing
+  // compatibility path for suppliers where the index cannot safely infer the
+  // matching rule from the order header alone.
   const dates = orderRows.value
     .filter((order) => orderBelongsToPartner(order, partner))
     .map((order) => String(order.date || "").trim())
@@ -30711,9 +30799,11 @@ function resetVehicleExpenseForm(config = activeVehicleExpenseConfig.value) {
       ? monthStartInputValue(annualMonthKey)
       : today)
     : "";
-  const annualEndDate = config.type === "annual" ? addInputYears(today, 1) : "";
   const annualName = config.type === "annual" ? vehicleAnnualExpenseDefaultName(config) : "";
   const annualMonthBased = config.type === "annual" && VEHICLE_ANNUAL_EXPENSE_MONTH_BASED_NAMES.includes(annualName);
+  const annualEndDate = config.type === "annual"
+    ? (annualMonthBased ? monthEndInputValue(annualMonthKey) : addInputYears(today, vehicleAnnualExpenseValidityYears(annualName)))
+    : "";
   Object.assign(vehicleExpenseForm, {
     type: config.type,
     name: config.type === "other" ? VEHICLE_OTHER_EXPENSE_NAME_OPTIONS[0] : vehicleAnnualExpenseDefaultName(config),
@@ -30808,7 +30898,7 @@ function openVehicleExpenseModal(item = null) {
       ? vehicleExpenseFuelInputText(normalizedFuelAmount)
       : (config.type === "repair" ? vehicleRepairItemsTotal(repairItemsForForm) : (item?.amount || "")),
     repairItems: repairItemsForForm,
-    note: item?.note || ""
+    note: vehicleExpenseNoteText(item)
   });
   vehicleExpenseOtherNamePickerOpen.value = false;
   vehicleExpenseFuelLastEdited.value = config.type === "fuel"
@@ -30829,6 +30919,13 @@ function openVehicleExpenseModal(item = null) {
         notify(error.message);
       });
   }
+}
+
+function openNewVehicleExpenseModal() {
+  const config = activeVehicleExpenseConfig.value;
+  resetVehicleExpenseForm(config);
+  editingVehicleExpenseId.value = null;
+  vehicleExpenseModalOpen.value = true;
 }
 
 async function saveVehicleExpense() {
@@ -38290,7 +38387,7 @@ function orderDetailFeeRows(order = {}) {
               </button>
             </template>
             <button class="ghost-btn" type="button" @click="exportVehicleExpenses"><IconSvg name="download" />导出</button>
-            <button class="primary-btn" type="button" @click="openVehicleExpenseModal()">
+            <button class="primary-btn" type="button" @click="openNewVehicleExpenseModal">
               <IconSvg name="plus" />{{ activeVehicleExpenseConfig.addLabel }}
             </button>
           </div>
@@ -38550,9 +38647,12 @@ function orderDetailFeeRows(order = {}) {
                         {{ vehicleExpensePaymentStatus(item) }}
                       </span>
                     </td>
+                    <td>
+                      <span class="vehicle-expense-expiry-pill" :class="vehicleExpenseExpiryClass(item)">{{ vehicleExpenseExpiryText(item) }}</span>
+                    </td>
                     <td>{{ currencyCodeDisplay(item.currency) }}</td>
                     <td>{{ money(item.amount) }}</td>
-                    <td>{{ item.note || "-" }}</td>
+                    <td class="vehicle-expense-note-cell" :title="vehicleExpenseNoteText(item) || '暂无备注'">{{ vehicleExpenseNoteText(item) || "-" }}</td>
                   </template>
                   <template v-else>
                     <td>{{ item.name || vehicleAnnualExpenseDefaultName() || vehicleExpenseTypeLabel(item.type, item) }}</td>
@@ -38570,7 +38670,7 @@ function orderDetailFeeRows(order = {}) {
                     </td>
                     <td v-if="activeVehicleExpenseConfig.type !== 'fuel'">{{ currencyCodeDisplay(item.currency) }}</td>
                     <td v-if="activeVehicleExpenseConfig.type !== 'fuel'">{{ money(item.amount) }}</td>
-                    <td>{{ item.note || "-" }}</td>
+                    <td class="vehicle-expense-note-cell" :title="vehicleExpenseNoteText(item) || '暂无备注'">{{ vehicleExpenseNoteText(item) || "-" }}</td>
                   </template>
                   <td class="vehicle-expense-actions-cell">
                     <span class="vehicle-expense-row-actions" @click.stop @dblclick.stop>
@@ -39663,7 +39763,7 @@ function orderDetailFeeRows(order = {}) {
             <div class="table-card-head">
               <div>
                 <strong>客户利润排名</strong>
-                <span>订单贡献利润 = 客户收入 - 司机工资 - 供应商成本 - 公司承担费用；不含公司期间费用</span>
+                <span>贡献利润按运输收入扣直接成本；未录成本的关联报关收入不计入，且不含公司期间费用</span>
               </div>
             </div>
             <table class="data-table compact">
@@ -39687,11 +39787,11 @@ function orderDetailFeeRows(order = {}) {
           <div class="table-card-head">
             <div>
               <strong>车辆利润排名</strong>
-              <span>按单车净利润排序</span>
+              <span>按单车净利润排序；如有 RMB，按币种分别显示（排名按当月汇率折算）</span>
             </div>
           </div>
           <table class="data-table compact">
-            <thead><tr><th>排名</th><th>车牌</th><th>司机</th><th>单司机订单数</th><th>订单收入</th><th>净利润</th><th>净利润（HKD）</th><th>利润率</th></tr></thead>
+            <thead><tr><th>排名</th><th>车牌</th><th>司机</th><th>单司机订单数</th><th>订单收入</th><th>净利润</th><th>利润率</th></tr></thead>
             <tbody>
               <tr v-for="(row, index) in bossVehicleProfitDisplayRows" :key="row.plate">
                 <td>{{ index + 1 }}</td>
@@ -39700,10 +39800,9 @@ function orderDetailFeeRows(order = {}) {
                 <td>{{ row.orderCount }}</td>
                 <td>{{ row.revenue }}</td>
                 <td><strong>{{ row.profit }}</strong></td>
-                <td><strong>{{ row.profitHKDEquivalent }}</strong></td>
                 <td>{{ row.margin }}</td>
               </tr>
-              <tr v-if="bossVehicleProfitDisplayRows.length === 0"><td colspan="8">暂无车辆利润数据</td></tr>
+              <tr v-if="bossVehicleProfitDisplayRows.length === 0"><td colspan="7">暂无车辆利润数据</td></tr>
             </tbody>
           </table>
         </div>
@@ -39735,12 +39834,12 @@ function orderDetailFeeRows(order = {}) {
                   <div class="boss-dashboard-detail-section-head">
                     <div>
                       <strong>按月构成</strong>
-                      <span>净利润 = 运输收入 - 司机工资 - 供应商成本 - 公司承担费用 - 车辆成本 + 报关收入 + 其他业务利润 + 其他收入 - 公司级支出</span>
+                      <span>净利润 = 运输利润 + 其他业务利润 + 其他收入 - 公司级支出；无成本记录的报关收入单独展示，不计入净利润</span>
                     </div>
                   </div>
                   <div class="boss-dashboard-detail-table-wrap">
                     <table class="data-table compact boss-dashboard-month-table">
-                      <thead><tr><th>月份</th><th>运输收入 RMB</th><th>司机工资 RMB</th><th>供应商成本 RMB</th><th>公司承担费用 RMB</th><th>车辆固定月成本 RMB</th><th>车辆实际支出 RMB</th><th>运输利润 RMB</th><th>报关收入（未扣成本）</th><th>其他业务利润</th><th>其他收入</th><th>员工工资</th><th>其他公司费用</th><th>净利润</th><th>净利润 RMB</th><th>成本完整性</th></tr></thead>
+                      <thead><tr><th>月份</th><th>运输收入 RMB</th><th>司机工资 RMB</th><th>供应商成本 RMB</th><th>公司承担费用 RMB</th><th>车辆固定月成本 RMB</th><th>车辆费用（含年费分摊）RMB</th><th>运输利润 RMB</th><th>报关收入（未计入净利润）</th><th>其他业务利润</th><th>其他收入</th><th>员工工资</th><th>其他公司费用</th><th>净利润</th><th>净利润 RMB</th><th>成本完整性</th></tr></thead>
                       <tbody>
                         <tr v-for="row in bossCompanyProfitDisplayRows" :key="row.period">
                           <td>{{ row.period }}</td>
@@ -39751,7 +39850,7 @@ function orderDetailFeeRows(order = {}) {
                           <td>{{ row.vehicleFixedCostRMB }}</td>
                           <td>{{ row.vehicleExpenseRMB }}</td>
                           <td>{{ row.transportProfitRMB }}</td>
-                          <td>{{ row.customsProfitRMB }}</td>
+                          <td>{{ row.uncostedCustomsRevenueRMB }}</td>
                           <td>{{ row.otherBusinessProfit }}</td>
                           <td>{{ row.otherIncome }}</td>
                           <td>{{ row.salaryExpenses }}</td>
@@ -39927,8 +40026,8 @@ function orderDetailFeeRows(order = {}) {
                 <div v-if="bossDashboardDetailType !== 'unreceived'" class="boss-dashboard-detail-section">
                   <div class="boss-dashboard-detail-section-head">
                     <div>
-                      <strong>报关利润明细</strong>
-                      <span>来自报关业务板块，按 RMB 计入报关利润</span>
+                      <strong>报关收入明细</strong>
+                      <span>报关记录没有单独成本字段，收入单独展示且暂不计入净利润</span>
                     </div>
                   </div>
                   <div class="boss-dashboard-detail-table-wrap">
@@ -39948,7 +40047,7 @@ function orderDetailFeeRows(order = {}) {
                           <td>{{ row.otherFee }}</td>
                           <td><strong>{{ row.total }}</strong></td>
                         </tr>
-	                        <tr v-if="bossDashboardCustomsRevenueRows.length === 0"><td colspan="11">暂无报关利润</td></tr>
+                        <tr v-if="bossDashboardCustomsRevenueRows.length === 0"><td colspan="11">暂无报关收入</td></tr>
                       </tbody>
                     </table>
                   </div>
@@ -40170,8 +40269,8 @@ function orderDetailFeeRows(order = {}) {
           <div class="finance-summary-card"><span>供应商成本（RMB）</span><strong>{{ bossCompanyProfitSummary.supplierCostRMB }}</strong></div>
           <div class="finance-summary-card"><span>公司承担费用（RMB）</span><strong>{{ bossCompanyProfitSummary.companyCoveredCostRMB }}</strong></div>
           <div class="finance-summary-card"><span>车辆固定月成本（RMB）</span><strong>{{ bossCompanyProfitSummary.vehicleFixedCostRMB }}</strong></div>
-          <div class="finance-summary-card"><span>车辆实际支出（RMB）</span><strong>{{ bossCompanyProfitSummary.vehicleExpenseRMB }}</strong></div>
-          <div class="finance-summary-card"><span>报关收入（未扣成本）（RMB）</span><strong>{{ bossCompanyProfitSummary.customsProfitRMB }}</strong></div>
+          <div class="finance-summary-card"><span>车辆费用（含年费分摊，RMB）</span><strong>{{ bossCompanyProfitSummary.vehicleExpenseRMB }}</strong></div>
+          <div class="finance-summary-card"><span>报关收入（未计入净利润）（RMB）</span><strong>{{ bossCompanyProfitSummary.uncostedCustomsRevenueRMB }}</strong></div>
           <div class="finance-summary-card"><span>其他业务利润（RMB）</span><strong>{{ bossCompanyProfitSummary.otherBusinessProfitRMB }}</strong></div>
           <div class="finance-summary-card"><span>其他收入（RMB）</span><strong>{{ bossCompanyProfitSummary.otherIncomeRMB }}</strong></div>
           <div class="finance-summary-card"><span>员工工资（RMB）</span><strong>{{ bossCompanyProfitSummary.salaryExpensesRMB }}</strong></div>
@@ -40179,10 +40278,10 @@ function orderDetailFeeRows(order = {}) {
           <div class="finance-summary-card"><span>净利润（RMB）</span><strong>{{ bossCompanyProfitSummary.netProfitRMB }}</strong></div>
           <div class="finance-summary-card"><span>利润率</span><strong>{{ bossCompanyProfitSummary.margin }}</strong></div>
         </div>
-        <p class="muted">净利润按运输收入扣司机工资、供应商应付、公司承担费用、车辆固定月成本和车辆实际支出，再加报关收入、其他业务利润及其他收入，扣员工工资和其他公司费用。仍有 {{ bossCompanyProfitSummary.missingCostCount }} 项订单成本未匹配；{{ bossCompanyProfitSummary.uncostedCustomsCount }} 条报关记录没有单独成本字段，按已录收入计入，净利润可能偏高。车辆月成本使用当前车辆档案金额；历史范围按车辆订单/支出记录的首末月份推算，系统没有历史月成本快照。负数成本记录 {{ bossCompanyProfitSummary.invalidNegativeCostCount }} 条，未作为成本扣减。</p>
+        <p class="muted">净利润按运输收入扣司机工资、供应商应付、公司承担费用、车辆固定月成本和车辆费用，再加其他业务利润及其他收入，扣员工工资和其他公司费用。车辆费用包括当月支出；保险、年审、牌头等年度费用按有效期分摊到对应月份，所以无订单月份也可能因车辆费用产生负利润。{{ bossCompanyProfitSummary.uncostedCustomsCount }} 条报关记录没有单独成本字段，报关收入单独展示且暂不计入净利润。仍有 {{ bossCompanyProfitSummary.missingCostCount }} 项订单成本未匹配，缺失成本无法从现有数据推算，当前利润只按已录成本计算，可能仍偏高。车辆月成本使用当前车辆档案金额；历史范围按车辆订单/支出记录的首末月份推算，系统没有历史月成本快照。负数成本记录 {{ bossCompanyProfitSummary.invalidNegativeCostCount }} 条，未作为成本扣减。</p>
         <div class="table-card finance-table-card">
           <table class="data-table compact boss-data-table">
-            <thead><tr><th>月份</th><th>运输收入（RMB）</th><th>司机工资（RMB）</th><th>供应商成本（RMB）</th><th>公司承担费用（RMB）</th><th>车辆固定月成本（RMB）</th><th>车辆实际支出（RMB）</th><th>运输成本合计（RMB）</th><th>运输利润（RMB）</th><th>报关收入（未扣成本）（RMB）</th><th>其他业务收入（RMB）</th><th>其他业务成本（RMB）</th><th>其他业务利润（RMB）</th><th>其他收入（RMB）</th><th>员工工资（RMB）</th><th>其他公司费用（RMB）</th><th>净利润</th><th>净利润（RMB）</th><th>利润率</th><th>成本完整性</th></tr></thead>
+            <thead><tr><th>月份</th><th>运输收入（RMB）</th><th>司机工资（RMB）</th><th>供应商成本（RMB）</th><th>公司承担费用（RMB）</th><th>车辆固定月成本（RMB）</th><th>车辆费用（含年费分摊，RMB）</th><th>运输成本合计（RMB）</th><th>运输利润（RMB）</th><th>报关收入（未计入净利润）（RMB）</th><th>其他业务收入（RMB）</th><th>其他业务成本（RMB）</th><th>其他业务利润（RMB）</th><th>其他收入（RMB）</th><th>员工工资（RMB）</th><th>其他公司费用（RMB）</th><th>净利润</th><th>净利润（RMB）</th><th>利润率</th><th>成本完整性</th></tr></thead>
             <tbody>
               <tr v-for="row in bossCompanyProfitDisplayRows" :key="row.period">
                 <td>{{ row.period }}</td>
@@ -40194,7 +40293,7 @@ function orderDetailFeeRows(order = {}) {
                 <td>{{ row.vehicleExpenseRMB }}</td>
                 <td>{{ row.vehicleCostRMB }}</td>
                 <td>{{ row.transportProfitRMB }}</td>
-                <td>{{ row.customsProfitRMB }}</td>
+                <td>{{ row.uncostedCustomsRevenueRMB }}</td>
                 <td>{{ row.otherBusinessIncome }}</td>
                 <td>{{ row.otherBusinessCost }}</td>
                 <td>{{ row.otherBusinessProfit }}</td>
@@ -45076,7 +45175,7 @@ function orderDetailFeeRows(order = {}) {
                 <input v-model="vehicleExpenseForm.paymentDate" type="date" />
               </label>
               <p v-if="vehicleExpenseForm.type === 'annual'" class="span-2 hint vehicle-expense-range-hint">
-                {{ VEHICLE_ANNUAL_EXPENSE_MONTH_BASED_NAMES.includes(vehicleExpenseForm.name) ? '牌头费按月份记录，示例：9月3日交8月份牌头费。交费时间可后补。' : '建议按证件实际起止日期填写，到期前 30 天会自动提示。交费时间可后补。' }}
+                {{ vehicleExpenseAnnualRangeHint() }}
               </p>
               <label v-if="vehicleExpenseForm.type !== 'fuel' && vehicleExpenseForm.type !== 'repair'">币种
                 <select v-model="vehicleExpenseForm.currency">
@@ -45126,7 +45225,7 @@ function orderDetailFeeRows(order = {}) {
                 <p v-else class="vehicle-expense-receipt-empty">暂无票据</p>
               </div>
               <label class="span-2">备注
-                <input v-model.trim="vehicleExpenseForm.note" placeholder="票据号、供应商或说明" />
+                <input v-model.trim="vehicleExpenseForm.note" placeholder="输入备注，保存后显示在列表" />
               </label>
             </div>
           </div>
